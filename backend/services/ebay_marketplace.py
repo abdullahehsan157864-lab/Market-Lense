@@ -311,9 +311,18 @@ class EbayMarketplaceService:
             "ending_soonest": "endingSoonest",
         }
 
-        # eBay Browse API requires either `q` or `category_ids`.
+        # eBay Browse API requires either `q` or `category_ids` and caps `category_ids` to 1 per call (Error 12030).
         if not clean_q and not clean_cat:
-            clean_cat = ",".join(get_all_root_category_ids())
+            return await self._search_browse_all_roots(
+                seller_username=seller_username,
+                min_price=min_price,
+                max_price=max_price,
+                condition=condition,
+                sort_by=sort_by,
+                limit=limit,
+                include_auctions=include_auctions,
+                user_id=user_id,
+            )
 
         params: Dict[str, Any] = {
             "limit": min(max(1, limit), 200),
@@ -342,6 +351,65 @@ class EbayMarketplaceService:
             "items": items,
             "total_marketplace_matches": int(payload.get("total") or len(items)),
             "source": "eBay Browse API v1 (Cached)" if cache_hit else "eBay Browse API v1",
+        }
+
+    async def _search_browse_all_roots(
+        self,
+        seller_username: Optional[str] = None,
+        min_price: Optional[float] = None,
+        max_price: Optional[float] = None,
+        condition: Optional[str] = None,
+        sort_by: str = "best_match",
+        limit: int = 100,
+        include_auctions: bool = False,
+        user_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Fan out Browse searches cleanly across single root categories (respecting allowedMaxCategories=1)."""
+        roots = get_all_root_category_ids()
+        per_cat_limit = min(50, max(15, (limit // max(1, len(roots))) + 10))
+        sem = asyncio.Semaphore(4)
+
+        async def _fetch_root(cid: str) -> Optional[Dict[str, Any]]:
+            async with sem:
+                return await self.search_browse(
+                    query=None,
+                    category_id=cid,
+                    seller_username=seller_username,
+                    min_price=min_price,
+                    max_price=max_price,
+                    condition=condition,
+                    sort_by=sort_by,
+                    limit=per_cat_limit,
+                    include_auctions=include_auctions,
+                    user_id=user_id,
+                )
+
+        results = await asyncio.gather(*[_fetch_root(cid) for cid in roots], return_exceptions=True)
+        merged: List[Dict[str, Any]] = []
+        seen_ids = set()
+        total_matches = 0
+        first_err: Optional[Exception] = None
+        any_ok = False
+        for res in results:
+            if isinstance(res, Exception):
+                if first_err is None:
+                    first_err = res
+                continue
+            any_ok = True
+            total_matches += int(res.get("total_marketplace_matches") or 0)
+            for it in res.get("items") or []:
+                eid = it.get("ebay_item_id")
+                if eid and eid not in seen_ids:
+                    seen_ids.add(eid)
+                    merged.append(it)
+
+        if not any_ok and first_err is not None:
+            raise first_err
+
+        return {
+            "items": merged[:limit],
+            "total_marketplace_matches": max(total_matches, len(merged)),
+            "source": "eBay Browse API v1 (All Categories)",
         }
 
     async def get_item_detail(self, ebay_item_id: str, user_id: Optional[str] = None) -> Dict[str, Any]:
@@ -425,9 +493,9 @@ class EbayMarketplaceService:
         if query and query.strip():
             params["q"] = query.strip()
         if category_id and category_id.lower() != "all":
-            params["category_ids"] = category_id.strip()
+            params["category_ids"] = category_id.strip().split(",")[0]
         elif not params.get("q"):
-            params["category_ids"] = ",".join(get_all_root_category_ids())
+            params["category_ids"] = "11700"
         if filters:
             params["filter"] = ",".join(filters)
 
