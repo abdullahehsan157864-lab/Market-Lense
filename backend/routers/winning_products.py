@@ -2,12 +2,14 @@
 Market Lens — 100 Winning Products Automated Discovery Router
 """
 import json
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, Field
 
 from backend.database import db_session
 from backend.security import get_current_user
+from backend.services.category_catalog import resolve_category_label
 from backend.services.exporter import generate_csv_bytes, generate_xlsx_bytes
 from backend.services.subscription import enforce_quota
 from backend.services.winning_products import (
@@ -20,23 +22,50 @@ from backend.services.winning_products import (
 router = APIRouter(prefix="/api/winning-products", tags=["100 Winning Products"])
 
 
+class WinningRunRequest(BaseModel):
+    category_id: Optional[str] = Field(default="11700", description="Root eBay USA category ID or 'all'")
+    subcategory_id: Optional[str] = Field(default=None, description="Subcategory ID or None for all subcategories")
+    min_sales_30d: int = Field(default=15, ge=1, le=500)
+    exclude_private_label: bool = Field(default=True)
+    strict_30d_sales: bool = Field(default=False)
+
+
 @router.post("/run")
 async def start_winning_products_discovery(
     background_tasks: BackgroundTasks,
+    req: WinningRunRequest = Body(default_factory=WinningRunRequest),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """
-    One-click automated discovery for eBay USA -> Home & Kitchen.
+    Automated discovery across selected eBay USA Category & Subcategory.
     Runs asynchronously in the background so the UI stays responsive with live progress updates.
     """
     enforce_quota(current_user, "winning_run")
-    run_id = create_discovery_run(user_id=current_user["id"], min_verified_sales_30d=15, target_count=100)
+    cat_label = resolve_category_label(req.category_id, req.subcategory_id)
+    run_id = create_discovery_run(
+        user_id=current_user["id"],
+        min_verified_sales_30d=req.min_sales_30d,
+        target_count=100,
+        category_label=cat_label,
+    )
     fee_settings = json.loads(current_user.get("fee_settings_json") or "{}")
-    background_tasks.add_task(execute_winning_products_run, run_id, current_user["id"], None, fee_settings)
+    background_tasks.add_task(
+        execute_winning_products_run,
+        run_id,
+        current_user["id"],
+        None,
+        fee_settings,
+        req.category_id,
+        req.subcategory_id,
+        req.min_sales_30d,
+        req.exclude_private_label,
+        req.strict_30d_sales,
+    )
     return {
         "run_id": run_id,
         "status": "queued",
-        "message": "Automated eBay USA Home & Kitchen discovery started.",
+        "category_label": cat_label,
+        "message": f"Automated eBay USA discovery started ({cat_label}).",
     }
 
 

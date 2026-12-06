@@ -5,8 +5,12 @@
 (() => {
   const state = {
     user: null,
+    categoryTree: [],
     currentResearchSessionId: null,
     currentResearchProducts: [],
+    currentCompetitorSessionId: null,
+    currentCompetitorData: null,
+    competitorWindowDays: 30,
     currentWinningRunId: null,
     currentWinningPage: 1,
     currentWinningProducts: [],
@@ -14,13 +18,14 @@
   };
 
   const SECTION_META = {
-    dashboard: ["Dashboard", "Real-time eBay USA Home & Kitchen product intelligence"],
-    "product-research": ["Product Research", "Search & analyze eBay USA Home & Kitchen listings"],
+    dashboard: ["Dashboard", "Real-time eBay USA product & store intelligence"],
+    "product-research": ["Product Research", "Search & analyze eBay USA listings across categories"],
+    "competitor-research": ["Competitor Research", "Analyze any eBay seller store — active listings, 7d/15d/30d/90d velocity & top performers"],
     "title-builder": ["Title Builder", "SEO-optimized eBay titles grounded in marketplace research (max 80 chars)"],
     "profit-calculator": ["Profit Calculator", "Real-time eBay USA 2026 fee, margin, ROI & break-even calculator"],
-    "winning-products": ["100 Winning Products", "One-click automated eBay USA Home & Kitchen discovery engine"],
+    "winning-products": ["100 Winning Products", "Category & subcategory winning product discovery with 30d velocity & private-label filter"],
     "research-history": ["Research History", "Your private, user-isolated research sessions"],
-    "saved-products": ["Saved Products", "Your curated Home & Kitchen shortlist"],
+    "saved-products": ["Saved Products", "Your curated shortlist (auto-excluded from future winning runs)"],
     settings: ["Settings", "Theme, default fee schedule, eBay API status & database backups"],
     account: ["Account & Subscription", "Profile security, daily quotas & commercial subscription tiers"],
   };
@@ -71,6 +76,8 @@
     state.user = null;
     state.currentResearchSessionId = null;
     state.currentResearchProducts = [];
+    state.currentCompetitorSessionId = null;
+    state.currentCompetitorData = null;
     state.currentWinningRunId = null;
     state.currentWinningPage = 1;
     state.currentWinningProducts = [];
@@ -182,14 +189,54 @@
     }
   }
 
-  // ---- Categories ----
+  // ---- Categories (Strict Parent -> Child Dynamic Filtering) ----
+  function populateSubcategoriesFor(catSelectId, subSelectId, defaultSubId = null) {
+    const catSel = $(catSelectId);
+    const subSel = $(subSelectId);
+    if (!catSel || !subSel) return;
+    const chosenCat = catSel.value;
+    if (!chosenCat || chosenCat === "all") {
+      subSel.innerHTML = `<option value="all">Select a Category First...</option>`;
+      subSel.value = "all";
+      subSel.disabled = true;
+      return;
+    }
+    const catObj = (state.categoryTree || []).find((c) => c.category_id === chosenCat);
+    const subs = catObj ? (catObj.subcategories || []) : [];
+    subSel.disabled = false;
+    subSel.innerHTML = `<option value="all">All ${esc(catObj ? catObj.name : "Subcategories")}</option>` + subs.map((s) =>
+      `<option value="${esc(s.category_id)}" ${defaultSubId && s.category_id === defaultSubId ? "selected" : ""}>${esc(s.name)}</option>`
+    ).join("");
+  }
+
   async function loadCategories() {
     try {
       const data = await MarketLensAPI.get("/api/research/categories");
-      const sel = $("pr-category");
-      sel.innerHTML = data.categories.map((c) =>
-        `<option value="${esc(c.category_id)}" ${c.category_id === "20625" ? "selected" : ""}>${esc(c.name)}</option>`
-      ).join("");
+      state.categoryTree = data.category_tree || [];
+
+      const prRoot = $("pr-root-category");
+      if (prRoot && state.categoryTree.length) {
+        prRoot.innerHTML = `<option value="all">All eBay USA Categories</option>` + state.categoryTree.map((c) =>
+          `<option value="${esc(c.category_id)}" ${c.category_id === "11700" ? "selected" : ""}>${esc(c.name)}</option>`
+        ).join("");
+        populateSubcategoriesFor("pr-root-category", "pr-category", "20625");
+      }
+
+      const wpCat = $("wp-category");
+      if (wpCat && state.categoryTree.length) {
+        wpCat.innerHTML = `<option value="all">All eBay USA Categories</option>` + state.categoryTree.map((c) =>
+          `<option value="${esc(c.category_id)}" ${c.category_id === "11700" ? "selected" : ""}>${esc(c.name)}</option>`
+        ).join("");
+        populateSubcategoriesFor("wp-category", "wp-subcategory");
+      }
+
+      const crCat = $("cr-category");
+      if (crCat && state.categoryTree.length) {
+        crCat.innerHTML = `<option value="all">All Store Categories</option>` + state.categoryTree.map((c) =>
+          `<option value="${esc(c.category_id)}">${esc(c.name)}</option>`
+        ).join("");
+        populateSubcategoriesFor("cr-category", "cr-subcategory");
+      }
     } catch (_) {}
   }
 
@@ -202,9 +249,13 @@
     $("pr-empty").classList.add("hidden");
     $("pr-loading").classList.remove("hidden");
 
+    const rootCat = $("pr-root-category") ? $("pr-root-category").value : "11700";
+    const subCat = $("pr-category") ? $("pr-category").value : "all";
+    const effectiveCat = (subCat && subCat !== "all") ? subCat : (rootCat || "all");
+
     const payload = {
       query,
-      category_id: $("pr-category").value || "20625",
+      category_id: effectiveCat,
       min_price: $("pr-min-price").value ? parseFloat($("pr-min-price").value) : null,
       max_price: $("pr-max-price").value ? parseFloat($("pr-max-price").value) : null,
       condition: $("pr-condition").value || null,
@@ -267,6 +318,133 @@
     });
     tbody.querySelectorAll("[data-save-pr]").forEach((btn) => {
       btn.addEventListener("click", () => saveProductToAccount(state.currentResearchProducts[Number(btn.dataset.savePr)]));
+    });
+  }
+
+  // ---- Module 1B: Competitor Research (Zik Analytics Style) ----
+  async function handleCompetitorSearch(e) {
+    e.preventDefault();
+    const seller = $("cr-seller").value.trim();
+    if (!seller) return;
+    $("cr-error").classList.add("hidden");
+    $("cr-empty").classList.add("hidden");
+    $("cr-loading").classList.remove("hidden");
+
+    const payload = {
+      seller_username: seller,
+      category_id: $("cr-category") ? $("cr-category").value : "all",
+      subcategory_id: ($("cr-subcategory") && $("cr-subcategory").value !== "all") ? $("cr-subcategory").value : null,
+      query: $("cr-query") ? ($("cr-query").value.trim() || null) : null,
+      window_days: state.competitorWindowDays || 30,
+      exclude_private_label: $("cr-exclude-pl") ? $("cr-exclude-pl").checked : false,
+      limit: 100,
+    };
+
+    try {
+      const res = await MarketLensAPI.post("/api/competitor/analyze", payload);
+      state.currentCompetitorSessionId = res.session_id;
+      state.currentCompetitorData = res;
+      renderCompetitorResults(res);
+    } catch (err) {
+      $("cr-error").textContent = err.message;
+      $("cr-error").classList.remove("hidden");
+      $("cr-results-wrap").classList.add("hidden");
+    } finally {
+      $("cr-loading").classList.add("hidden");
+    }
+  }
+
+  function renderCompetitorResults(res) {
+    if (!res) return;
+    $("cr-results-wrap").classList.remove("hidden");
+    const wKey = String(state.competitorWindowDays || res.selected_window_days || 30);
+    const win = (res.windows && res.windows[wKey]) || res.summary || {};
+
+    $("cr-stat-active").textContent = Number(win.active_listings || 0).toLocaleString();
+    $("cr-stat-catalog").textContent = `Fetched ${win.fetched_listings || 0} • Catalog Value: $${Number(win.catalog_value_usd || 0).toFixed(2)}`;
+
+    $("cr-stat-sold-label").textContent = `Sold Items (${wKey}d Verified)`;
+    $("cr-stat-sold").textContent = win.verified_sold_items != null ? Number(win.verified_sold_items).toLocaleString() : "Unavailable";
+    $("cr-stat-lifetime").textContent = `getItem Lifetime Tracked: ${Number(win.lifetime_tracked_sold_qty || 0).toLocaleString()}`;
+
+    $("cr-stat-rev-label").textContent = `Sales Earnings (${wKey}d)`;
+    $("cr-stat-revenue").textContent = win.verified_revenue_usd != null ? `$${Number(win.verified_revenue_usd).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "Unavailable";
+    $("cr-stat-avg").textContent = `Avg Price: $${Number(win.average_price_usd || 0).toFixed(2)}`;
+
+    $("cr-stat-velocity").textContent = `${win.top_performers_count || 0} High / ${win.low_performers_count || 0} Low`;
+    $("cr-stat-pl").textContent = `Private Label Flagged: ${win.private_label_count || 0}`;
+
+    const banner = $("cr-honesty-banner");
+    if (res.verified_sales_available) {
+      banner.className = "alert-banner ok";
+      banner.textContent = `Verified ${wKey}-day sales & earnings from eBay Marketplace Insights API (checked via lastSoldDate), combined with Browse getItem lifetime sold tracking.`;
+    } else {
+      banner.className = "alert-banner warn";
+      banner.textContent = `Store active catalog & getItem lifetime sold counts are live from eBay Browse API. Exact ${wKey}-day earnings require eBay Marketplace Insights approval (buy.marketplace.insights) — never fabricated.`;
+    }
+    banner.classList.remove("hidden");
+
+    $("cr-results-title").textContent = `Store "${res.seller_username}" — ${(res.products || []).length} Listings (${res.category_label})`;
+    $("cr-results-meta").textContent = `Source: ${res.data_source} • Fetched: ${res.fetched_at}`;
+    $("cr-col-window-sold").textContent = `Sold (${wKey}d)`;
+
+    // Re-sort client-side by selected window so switching 7d/15d/30d/90d keeps top performers on top
+    const sortedProducts = [...(res.products || [])].sort((a, b) => {
+      const aw = (a.sales_by_window && a.sales_by_window[wKey] != null) ? a.sales_by_window[wKey] : -1;
+      const bw = (b.sales_by_window && b.sales_by_window[wKey] != null) ? b.sales_by_window[wKey] : -1;
+      if (bw !== aw) return bw - aw;
+      const al = a.total_listing_sold_qty != null ? a.total_listing_sold_qty : -1;
+      const bl = b.total_listing_sold_qty != null ? b.total_listing_sold_qty : -1;
+      if (bl !== al) return bl - al;
+      return (b.opportunity_score || 0) - (a.opportunity_score || 0);
+    });
+
+    const tbody = $("cr-table-body");
+    if (!sortedProducts.length) {
+      tbody.innerHTML = `<tr><td colspan="8" class="meta-text">No active listings matched this seller and filter.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = sortedProducts.map((p, idx) => {
+      const wSold = p.sales_by_window ? p.sales_by_window[wKey] : p.verified_sales_30d;
+      const plBadge = p.is_private_label
+        ? `<span class="badge warn" title="${esc(p.private_label_reason || "")}">Private Label</span>`
+        : `<span class="badge neutral">${esc(p.brand_type || "Standard")}</span>`;
+      return `
+        <tr>
+          <td>
+            <div class="prod-cell">
+              <img class="prod-thumb" src="${esc(p.image_url || "")}" alt="" onerror="this.style.visibility='hidden'" />
+              <div>
+                <a class="prod-title-link" href="${esc(p.item_web_url)}" target="_blank" rel="noopener">${esc(p.title)}</a>
+                <div class="badge-row" style="margin-top:4px;">
+                  <span class="meta-text">${esc(p.category_name)}</span>
+                  ${plBadge}
+                </div>
+              </div>
+            </div>
+          </td>
+          <td><strong>$${Number(p.price_usd || 0).toFixed(2)}</strong></td>
+          <td>${wSold != null ? `<span class="badge ok">${wSold} sold</span>` : `<span class="badge neutral">Unavailable</span>`}</td>
+          <td>${p.total_listing_sold_qty != null ? `<strong>${p.total_listing_sold_qty}</strong> <span class="meta-text">total</span>` : `<span class="meta-text">Not exposed</span>`}</td>
+          <td>$${Number(p.estimated_unit_profit || 0).toFixed(2)}</td>
+          <td><strong>${p.opportunity_score ?? "-"}</strong></td>
+          <td class="meta-text">${p.last_sold_date ? esc(String(p.last_sold_date).slice(0, 10)) : "-"}</td>
+          <td>
+            <div class="btn-row">
+              <button class="btn btn-secondary btn-sm" data-detail-cr="${idx}">Details</button>
+              <button class="btn btn-ghost btn-sm" data-save-cr="${idx}">Save</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join("");
+
+    tbody.querySelectorAll("[data-detail-cr]").forEach((btn) => {
+      btn.addEventListener("click", () => openProductModal(sortedProducts[Number(btn.dataset.detailCr)]));
+    });
+    tbody.querySelectorAll("[data-save-cr]").forEach((btn) => {
+      btn.addEventListener("click", () => saveProductToAccount(sortedProducts[Number(btn.dataset.saveCr)]));
     });
   }
 
@@ -432,11 +610,19 @@
     $("wp-progress-card").classList.remove("hidden");
     $("wp-progress-bar").style.width = "5%";
     $("wp-progress-pct").textContent = "5%";
-    $("wp-progress-msg").textContent = "Launching automated eBay USA Home & Kitchen discovery...";
+    $("wp-progress-msg").textContent = "Launching Category & Subcategory discovery...";
     $("btn-winning-search").disabled = true;
 
+    const payload = {
+      category_id: $("wp-category") ? $("wp-category").value : "11700",
+      subcategory_id: ($("wp-subcategory") && $("wp-subcategory").value !== "all") ? $("wp-subcategory").value : null,
+      min_sales_30d: $("wp-min-sales") ? Math.max(1, parseInt($("wp-min-sales").value, 10) || 15) : 15,
+      exclude_private_label: $("wp-exclude-pl") ? $("wp-exclude-pl").checked : true,
+      strict_30d_sales: $("wp-strict-30d") ? $("wp-strict-30d").checked : false,
+    };
+
     try {
-      const start = await MarketLensAPI.post("/api/winning-products/run", {});
+      const start = await MarketLensAPI.post("/api/winning-products/run", payload);
       state.currentWinningRunId = start.run_id;
       state.currentWinningPage = 1;
       pollWinningRun(start.run_id);
@@ -508,12 +694,16 @@
         </div>
         <div class="product-card-body">
           <a class="prod-title-link" href="${esc(p.item_web_url)}" target="_blank" rel="noopener">${esc(p.title)}</a>
+          <div class="badge-row">
+            <span class="badge neutral">${esc(p.category_name || "eBay USA")}</span>
+            <span class="badge ${p.is_private_label ? "warn" : "ok"}">${esc(p.brand_type || "Standard")}</span>
+          </div>
           <div class="product-card-metrics">
             <div class="metric-kv"><span>Price</span><strong>$${Number(p.price_usd).toFixed(2)}</strong></div>
             <div class="metric-kv"><span>Verified Sales (30d)</span><strong>${p.verified_sales_30d != null ? p.verified_sales_30d : "Unavailable"}</strong></div>
-            <div class="metric-kv"><span>Active Listings</span><strong>${p.active_listings_count ?? "-"}</strong></div>
+            <div class="metric-kv"><span>Lifetime Sold (getItem)</span><strong>${p.total_listing_sold_qty != null ? p.total_listing_sold_qty : "Not exposed"}</strong></div>
             <div class="metric-kv"><span>Competition</span><strong>${esc(p.competition_level || "-")}</strong></div>
-            <div class="metric-kv"><span>Est. Revenue</span><strong>${p.estimated_monthly_revenue != null ? "$" + Number(p.estimated_monthly_revenue).toFixed(0) : "Unavailable"}</strong></div>
+            <div class="metric-kv"><span>Est. Monthly Rev</span><strong>${p.estimated_monthly_revenue != null ? "$" + Number(p.estimated_monthly_revenue).toFixed(0) : "Unavailable"}</strong></div>
             <div class="metric-kv"><span>Est. Profit</span><strong>$${Number(p.estimated_unit_profit || 0).toFixed(2)}</strong></div>
             <div class="metric-kv"><span>Opportunity</span><strong>${p.opportunity_score ?? "-"}/100</strong></div>
             <div class="metric-kv"><span>Researched</span><strong>${esc((p.last_researched_at || "").slice(0, 10))}</strong></div>
@@ -642,7 +832,7 @@
           <td>
             <div class="btn-row">
               <button class="btn btn-primary btn-sm" data-view-hist="${esc(h.id)}">View</button>
-              ${h.module === "product_research" ? `<button class="btn btn-secondary btn-sm" data-exp-hist="${esc(h.id)}" data-fmt="csv">CSV</button><button class="btn btn-secondary btn-sm" data-exp-hist="${esc(h.id)}" data-fmt="xlsx">Excel</button>` : ""}
+              ${(h.module === "product_research" || h.module === "competitor_research") ? `<button class="btn btn-secondary btn-sm" data-exp-hist="${esc(h.id)}" data-fmt="csv">CSV</button><button class="btn btn-secondary btn-sm" data-exp-hist="${esc(h.id)}" data-fmt="xlsx">Excel</button>` : ""}
               <button class="btn btn-ghost btn-sm" data-del-hist="${esc(h.id)}">Delete</button>
             </div>
           </td>
@@ -669,6 +859,28 @@
                 ),
                 products: state.currentResearchProducts,
               });
+            } else if (session.module === "competitor_research") {
+              state.currentCompetitorSessionId = session.id;
+              const sum = session.summary || {};
+              const wDays = sum.window_days || 30;
+              state.competitorWindowDays = wDays;
+              const fakeRes = {
+                session_id: session.id,
+                seller_username: session.query_text || "",
+                category_label: session.category_scope || "All Store Categories",
+                selected_window_days: wDays,
+                verified_sales_available: Boolean(sum.verified_sales_available),
+                data_source: session.data_source,
+                fetched_at: session.created_at,
+                windows: { [String(wDays)]: sum },
+                summary: sum,
+                products: session.results || [],
+              };
+              state.currentCompetitorData = fakeRes;
+              $("cr-seller").value = session.query_text || "";
+              $("cr-empty").classList.add("hidden");
+              switchSection("competitor-research");
+              renderCompetitorResults(fakeRes);
             } else if (session.module === "title_builder") {
               $("tb-seed").value = session.query_text || "";
               updateTitleCharCounter();
@@ -932,18 +1144,28 @@
 
   // ---- Wire Events ----
   function initEvents() {
-    $("tab-login").addEventListener("click", () => {
-      $("tab-login").classList.add("active");
-      $("tab-register").classList.remove("active");
-      $("login-form").classList.remove("hidden");
-      $("register-form").classList.add("hidden");
-    });
-    $("tab-register").addEventListener("click", () => {
-      $("tab-register").classList.add("active");
-      $("tab-login").classList.remove("active");
-      $("register-form").classList.remove("hidden");
-      $("login-form").classList.add("hidden");
-    });
+    function activateAuthTab(mode) {
+      const isReg = mode === "register";
+      $("tab-login").classList.toggle("active", !isReg);
+      $("tab-register").classList.toggle("active", isReg);
+      $("login-form").classList.toggle("hidden", isReg);
+      $("register-form").classList.toggle("hidden", !isReg);
+    }
+
+    $("tab-login").addEventListener("click", () => activateAuthTab("login"));
+    $("tab-register").addEventListener("click", () => activateAuthTab("register"));
+    if ($("hero-btn-signin")) {
+      $("hero-btn-signin").addEventListener("click", () => {
+        activateAuthTab("login");
+        $("login-email").focus();
+      });
+    }
+    if ($("hero-btn-signup")) {
+      $("hero-btn-signup").addEventListener("click", () => {
+        activateAuthTab("register");
+        $("reg-name").focus();
+      });
+    }
 
     $("login-form").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -1005,6 +1227,46 @@
     });
 
     $("research-form").addEventListener("submit", handleProductSearch);
+    if ($("pr-root-category")) {
+      $("pr-root-category").addEventListener("change", () => populateSubcategoriesFor("pr-root-category", "pr-category"));
+    }
+    if ($("competitor-form")) {
+      $("competitor-form").addEventListener("submit", handleCompetitorSearch);
+    }
+    if ($("cr-category")) {
+      $("cr-category").addEventListener("change", () => populateSubcategoriesFor("cr-category", "cr-subcategory"));
+    }
+    if ($("wp-category")) {
+      $("wp-category").addEventListener("change", () => populateSubcategoriesFor("wp-category", "wp-subcategory"));
+    }
+    document.querySelectorAll("[data-cr-window]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const w = Number(btn.dataset.crWindow) || 30;
+        state.competitorWindowDays = w;
+        document.querySelectorAll("[data-cr-window]").forEach((b) =>
+          b.classList.toggle("active", Number(b.dataset.crWindow) === w)
+        );
+        if (state.currentCompetitorData) {
+          renderCompetitorResults(state.currentCompetitorData);
+        }
+      });
+    });
+    if ($("btn-cr-export-csv")) {
+      $("btn-cr-export-csv").addEventListener("click", async () => {
+        if (!state.currentCompetitorSessionId) return toast("Scan a seller store first.", "error");
+        try {
+          await MarketLensAPI.downloadExport({ session_id: state.currentCompetitorSessionId, format: "csv" }, "market_lens_competitor.csv");
+        } catch (err) { toast(err.message, "error"); }
+      });
+    }
+    if ($("btn-cr-export-xlsx")) {
+      $("btn-cr-export-xlsx").addEventListener("click", async () => {
+        if (!state.currentCompetitorSessionId) return toast("Scan a seller store first.", "error");
+        try {
+          await MarketLensAPI.downloadExport({ session_id: state.currentCompetitorSessionId, format: "xlsx" }, "market_lens_competitor.xlsx");
+        } catch (err) { toast(err.message, "error"); }
+      });
+    }
     $("btn-pr-export-csv").addEventListener("click", async () => {
       if (!state.currentResearchSessionId) return toast("Run a search first before exporting.", "error");
       try {

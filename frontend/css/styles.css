@@ -68,23 +68,79 @@ body {
 .btn-full { width: 100%; }
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
 
-/* Auth Overlay */
+/* Auth Gate & Public Landing Page */
 .auth-overlay {
   min-height: 100vh;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  background: radial-gradient(circle at top right, rgba(59, 130, 246, 0.16), transparent 55%), var(--bg);
+  flex-direction: column;
+  background: radial-gradient(circle at top right, rgba(59, 130, 246, 0.16), transparent 55%),
+              radial-gradient(circle at bottom left, rgba(16, 185, 129, 0.12), transparent 50%),
+              var(--bg);
 }
+.landing-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 32px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(17, 24, 39, 0.72);
+  backdrop-filter: blur(10px);
+}
+.landing-nav-brand { display: flex; align-items: center; gap: 12px; }
+.landing-nav-brand strong { font-size: 1.08rem; display: block; }
+.landing-nav-brand span { font-size: 0.76rem; color: var(--text-muted); }
+.landing-nav-actions { display: flex; gap: 10px; align-items: center; }
+.landing-main {
+  flex: 1;
+  max-width: 1240px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 36px 28px;
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 32px;
+  align-items: center;
+}
+.landing-hero h2 {
+  font-size: 2.15rem;
+  line-height: 1.2;
+  margin: 14px 0 12px;
+}
+.landing-hero p.lead {
+  color: var(--text-muted);
+  font-size: 1rem;
+  margin-bottom: 22px;
+  max-width: 600px;
+}
+.landing-features {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.landing-feature-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+.landing-feature-card h4 { font-size: 0.92rem; margin-bottom: 4px; color: var(--text); }
+.landing-feature-card p { font-size: 0.8rem; color: var(--text-muted); line-height: 1.4; }
 .auth-card {
   width: 100%;
   max-width: 440px;
+  justify-self: end;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 16px;
-  padding: 32px;
+  padding: 30px;
   box-shadow: var(--shadow);
+}
+@media (max-width: 960px) {
+  .landing-main { grid-template-columns: 1fr; }
+  .auth-card { justify-self: center; }
+}
+@media (max-width: 640px) {
+  .landing-features { grid-template-columns: 1fr; }
 }
 .auth-brand { display: flex; align-items: center; gap: 14px; margin-bottom: 24px; }
 .auth-brand h1 { font-size: 1.45rem; }
@@ -325,6 +381,23 @@ body {
   flex: 1; background: var(--surface-2); border: 1px solid var(--border);
   color: var(--text); border-radius: 6px; padding: 6px 8px; font-size: 0.78rem;
 }
+
+/* Competitor Research Window Tabs & Winning Controls */
+.window-tabs {
+  display: inline-flex; gap: 6px; padding: 4px; border-radius: 10px;
+  background: var(--surface-2); border: 1px solid var(--border); flex-wrap: wrap;
+}
+.window-tab {
+  border: none; background: transparent; color: var(--text-muted);
+  padding: 7px 14px; border-radius: 7px; font-size: 0.84rem; font-weight: 600; cursor: pointer;
+}
+.window-tab.active { background: var(--primary); color: #fff; }
+.wp-controls-card {
+  display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-end; margin-top: 14px;
+  padding-top: 14px; border-top: 1px solid var(--border);
+}
+.wp-controls-card .form-group { margin-bottom: 0; flex: 1 1 190px; }
+.badge-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 
 /* Responsive */
 @media (max-width: 1280px) {

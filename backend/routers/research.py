@@ -4,12 +4,13 @@ Strictly scoped to eBay USA -> Home & Kitchen.
 """
 import json
 import uuid
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 import httpx
 
 from backend.config import (
+    ALLOWED_CATEGORY_IDS,
     EBAY_CATEGORY_TREE_ID,
     EBAY_ENDPOINTS,
     EBAY_TIMEOUT_SECONDS,
@@ -20,9 +21,12 @@ from backend.database import db_session, row_to_dict, rows_to_dicts, utc_now_iso
 from backend.models import ExportRequest, ProductSearchRequest, SaveProductRequest
 from backend.security import get_current_user
 from backend.services.analytics_engine import enrich_product_list
+from backend.services.category_catalog import get_category_tree_payload, resolve_category_label
 from backend.services.ebay_auth import EbayAuthError, EbayCredentialsMissingError, EbayOAuthManager
 from backend.services.ebay_client import EbayAPIClient, EbayAPIError, EbayScopeUnavailableError
+from backend.services.ebay_marketplace import EbayMarketplaceService
 from backend.services.exporter import generate_csv_bytes, generate_xlsx_bytes
+from backend.services.private_label import annotate_and_filter_private_label
 from backend.services.subscription import enforce_quota
 
 router = APIRouter(prefix="/api/research", tags=["Product Research"])
@@ -30,14 +34,35 @@ router = APIRouter(prefix="/api/research", tags=["Product Research"])
 
 @router.get("/categories")
 def list_home_kitchen_categories() -> Dict[str, Any]:
+    tree = get_category_tree_payload()
     return {
         "marketplace": "EBAY_US",
-        "vertical": "Home & Kitchen",
+        "vertical": "All eBay USA Categories",
         "categories": [
             {"category_id": cid, "name": name}
             for cid, name in sorted(HOME_AND_KITCHEN_CATEGORIES.items(), key=lambda x: x[1])
         ],
+        "category_tree": tree["categories"],
+        "subcategories_flat": tree["subcategories_flat"],
     }
+
+
+@router.get("/categories/tree")
+async def get_full_category_tree(
+    parent_id: Optional[str] = Query(default=None),
+) -> Dict[str, Any]:
+    """Return all supported eBay USA categories & subcategories (enriched live if parent_id & eBay configured)."""
+    payload = get_category_tree_payload()
+    if parent_id and parent_id != "all":
+        svc = EbayMarketplaceService()
+        if svc.auth.is_configured:
+            try:
+                live_children = await svc.get_taxonomy_subcategories(parent_id)
+                if live_children:
+                    payload["live_subcategories"] = live_children
+            except Exception:
+                pass
+    return payload
 
 
 @router.post("/search")
@@ -52,16 +77,32 @@ async def search_products(
     now = utc_now_iso()
 
     try:
-        browse_res = await client.search_active_home_kitchen(
-            query=req.query.strip(),
-            category_id=req.category_id,
-            min_price=req.min_price,
-            max_price=req.max_price,
-            condition=req.condition,
-            sort_by=req.sort_by,
-            limit=req.limit,
-            user_id=current_user["id"],
-        )
+        cat_id_clean = (req.category_id or "").strip()
+        use_general_catalog = bool(cat_id_clean and cat_id_clean not in ALLOWED_CATEGORY_IDS)
+        if use_general_catalog:
+            svc = EbayMarketplaceService()
+            browse_res = await svc.search_browse(
+                query=req.query.strip(),
+                category_id=None if cat_id_clean.lower() == "all" else cat_id_clean,
+                min_price=req.min_price,
+                max_price=req.max_price,
+                condition=req.condition,
+                sort_by=req.sort_by,
+                limit=req.limit,
+                user_id=current_user["id"],
+            )
+            browse_res["excluded_non_home_kitchen"] = 0
+        else:
+            browse_res = await client.search_active_home_kitchen(
+                query=req.query.strip(),
+                category_id=req.category_id,
+                min_price=req.min_price,
+                max_price=req.max_price,
+                condition=req.condition,
+                sort_by=req.sort_by,
+                limit=req.limit,
+                user_id=current_user["id"],
+            )
     except EbayCredentialsMissingError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -102,6 +143,10 @@ async def search_products(
         total_marketplace_matches=browse_res["total_marketplace_matches"],
         verified_sales_map=verified_sales_map,
         fee_settings=fee_settings,
+    )
+    enriched["products"], _ = annotate_and_filter_private_label(
+        enriched["products"],
+        exclude_private_label=False,
     )
 
     with db_session() as conn:

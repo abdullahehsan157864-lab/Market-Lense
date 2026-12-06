@@ -588,6 +588,237 @@ class TestMarketLensSuite(unittest.TestCase):
         logs_res = self.client.get("/api/account/ebay-deletion-logs", headers=headers).json()["logs"]
         self.assertTrue(any(l["notification_id"] == "notif-ebay-del-001" for l in logs_res))
 
+    # 13. Multi-Category Tree, Private Label Exclusion, Strict 30d & Saved Exclusion
+    def test_13_category_catalog_private_label_and_saved_exclusion(self) -> None:
+        from backend.services.category_catalog import get_category_tree_payload, get_seeds_for_selection
+        from backend.services.private_label import annotate_and_filter_private_label
+        from backend.services.winning_products import (
+            get_previously_displayed_fingerprints,
+            get_previously_displayed_ids,
+        )
+
+        # Multi-category & subcategory selection works beyond Home & Kitchen
+        tree = get_category_tree_payload()
+        cat_ids = {c["category_id"] for c in tree["categories"]}
+        self.assertIn("11700", cat_ids)  # Home & Kitchen
+        self.assertIn("293", cat_ids)    # Consumer Electronics
+        self.assertIn("26395", cat_ids)  # Health & Beauty
+        elec_seeds = get_seeds_for_selection("293", "112529")
+        self.assertTrue(len(elec_seeds) >= 2 and all(cid == "112529" for _, cid in elec_seeds))
+
+        # Private label vs multi-seller wholesale vs unbranded
+        pool = [
+            {
+                "ebay_item_id": "v1|pl1|0",
+                "title": "LumixChef Garlic Press Set",
+                "brand": "LumixChef",
+                "seller_username": "lumixchef_official",
+                "verified_sales_30d": 40,
+            },
+            {
+                "ebay_item_id": "v1|pl2|0",
+                "title": "KansoPro Silicone Mat",
+                "brand": "KansoPro",
+                "seller_username": "single_brand_llc",
+                "verified_sales_30d": 25,
+            },
+            {
+                "ebay_item_id": "v1|pl3|0",
+                "title": "KansoPro Baking Rack",
+                "brand": "KansoPro",
+                "seller_username": "single_brand_llc",
+                "verified_sales_30d": 22,
+            },
+            {
+                "ebay_item_id": "v1|ok1|0",
+                "title": "Cuisinart 12-Piece Knife Set",
+                "brand": "Cuisinart",
+                "seller_username": "kitchen_wholesaler_a",
+                "verified_sales_30d": 35,
+            },
+            {
+                "ebay_item_id": "v1|ok2|0",
+                "title": "Cuisinart Stainless Kettle",
+                "brand": "Cuisinart",
+                "seller_username": "home_deals_b",
+                "verified_sales_30d": 18,
+            },
+            {
+                "ebay_item_id": "v1|ok3|0",
+                "title": "Generic Silicone Air Fryer Basket",
+                "brand": "Unbranded",
+                "seller_username": "daily_kitchen_mart",
+                "verified_sales_30d": 21,
+            },
+        ]
+        filtered, excluded_cnt = annotate_and_filter_private_label(pool, exclude_private_label=True)
+        self.assertEqual(excluded_cnt, 3)  # pl1 (brand=seller) + pl2,pl3 (single-seller exclusive)
+        kept_ids = [x["ebay_item_id"] for x in filtered]
+        self.assertEqual(kept_ids, ["v1|ok1|0", "v1|ok2|0", "v1|ok3|0"])
+
+        # Strict 30d mode never returns unverified Browse items when Insights unavailable
+        strict_empty = deduplicate_and_filter_products(
+            candidates=filtered,
+            excluded_ids=set(),
+            min_verified_sales_30d=15,
+            verified_sales_available=False,
+            strict_30d_sales=True,
+        )
+        self.assertEqual(strict_empty, [])
+
+        # Saved products are automatically excluded on future Winning Runs (both ID and title fingerprint)
+        headers = self._register_and_get_headers("winner@marketlens.test", "Winner User")
+        me = self.client.get("/api/auth/me", headers=headers).json()
+        self.client.post(
+            "/api/research/saved",
+            headers=headers,
+            json={
+                "ebay_item_id": "v1|ok1|0",
+                "notes": "Already saved",
+                "product_snapshot": {
+                    "ebay_item_id": "v1|ok1|0",
+                    "title": "Cuisinart 12-Piece Knife Set",
+                    "price_usd": 39.99,
+                    "item_web_url": "https://www.ebay.com/itm/ok1",
+                    "category_id": "20648",
+                    "category_name": "Flatware, Knives & Cutlery",
+                },
+            },
+        )
+        excl_ids = get_previously_displayed_ids(me["id"])
+        excl_fps = get_previously_displayed_fingerprints(me["id"])
+        self.assertIn("v1|ok1|0", excl_ids)
+        next_run = deduplicate_and_filter_products(
+            candidates=pool + [
+                {
+                    "ebay_item_id": "v1|ok1_dup|0",
+                    "title": "Cuisinart 12-Piece Knife Set",
+                    "brand": "Cuisinart",
+                    "seller_username": "another_seller",
+                    "verified_sales_30d": 30,
+                }
+            ],
+            excluded_ids=excl_ids,
+            excluded_fingerprints=excl_fps,
+            min_verified_sales_30d=15,
+            verified_sales_available=True,
+            exclude_private_label=True,
+        )
+        next_ids = [x["ebay_item_id"] for x in next_run]
+        self.assertNotIn("v1|ok1|0", next_ids)
+        self.assertNotIn("v1|ok1_dup|0", next_ids)
+        self.assertIn("v1|ok3|0", next_ids)
+
+    # 14. Competitor Research (7/15/30/90d Windows, getItem Lifetime Separation, Top Sorting)
+    def test_14_competitor_research_and_window_metrics(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        from unittest.mock import patch
+
+        from backend.config import reload_ebay_env
+        from backend.services.competitor_research import clean_seller_username
+        from backend.services.ebay_marketplace import is_within_days
+
+        self.assertEqual(clean_seller_username("https://www.ebay.com/str/top_kitchen_usa"), "top_kitchen_usa")
+        now_dt = datetime.now(timezone.utc)
+        self.assertTrue(is_within_days((now_dt - timedelta(days=5)).isoformat(), 7, now_dt=now_dt))
+        self.assertFalse(is_within_days((now_dt - timedelta(days=45)).isoformat(), 30, now_dt=now_dt))
+        self.assertTrue(is_within_days((now_dt - timedelta(days=45)).isoformat(), 90, now_dt=now_dt))
+
+        headers = self._register_and_get_headers("comp_tester@marketlens.test", "Comp Tester")
+
+        # Missing credentials returns honest 503
+        r_unconf = self.client.post(
+            "/api/competitor/analyze",
+            headers=headers,
+            json={"seller_username": "top_kitchen_usa", "window_days": 30},
+        )
+        self.assertEqual(r_unconf.status_code, 503)
+
+        # Mock live Browse + getItem + Marketplace Insights (with 10d and 45d sales)
+        async def _fake_browse(self_svc, **kwargs):
+            return {
+                "items": [
+                    {
+                        "ebay_item_id": "v1|c1|0",
+                        "marketplace_id": "EBAY_US",
+                        "category_id": "20625",
+                        "category_name": "Kitchen, Dining & Bar",
+                        "title": "Slow Seller Spatula",
+                        "item_web_url": "https://www.ebay.com/itm/c1",
+                        "price_usd": 10.00,
+                        "shipping_cost_usd": 0.0,
+                        "seller_username": "top_kitchen_usa",
+                        "seller_feedback_percent": 99.5,
+                        "brand": "Generic",
+                    },
+                    {
+                        "ebay_item_id": "v1|c2|0",
+                        "marketplace_id": "EBAY_US",
+                        "category_id": "20667",
+                        "category_name": "Small Kitchen Appliances",
+                        "title": "Top Velocity Coffee Grinder",
+                        "item_web_url": "https://www.ebay.com/itm/c2",
+                        "price_usd": 40.00,
+                        "shipping_cost_usd": 0.0,
+                        "seller_username": "top_kitchen_usa",
+                        "seller_feedback_percent": 99.5,
+                        "brand": "Breville",
+                    },
+                ],
+                "total_marketplace_matches": 2,
+                "source": "eBay Browse API v1",
+            }
+
+        async def _fake_get_item(self_svc, item_id, user_id=None):
+            return {"ebay_item_id": item_id, "total_listing_sold_qty": 120 if item_id == "v1|c2|0" else 3}
+
+        async def _fake_insights(self_svc, **kwargs):
+            return {
+                "items": [
+                    {
+                        "itemId": "v1|c2|0",
+                        "totalSoldQuantity": 20,
+                        "lastSoldDate": (now_dt - timedelta(days=10)).isoformat(),
+                        "lastSoldPrice": {"value": "40.00"},
+                    },
+                    {
+                        "itemId": "v1|c1|0",
+                        "totalSoldQuantity": 5,
+                        "lastSoldDate": (now_dt - timedelta(days=45)).isoformat(),
+                        "lastSoldPrice": {"value": "10.00"},
+                    },
+                ],
+                "days_window": 90,
+                "source": "eBay Marketplace Insights v1_beta",
+            }
+
+        reload_ebay_env("production", "dummy-id", "dummy-secret", enable_marketplace_insights=True)
+        try:
+            with (
+                patch("backend.services.ebay_marketplace.EbayMarketplaceService.search_browse", new=_fake_browse),
+                patch("backend.services.ebay_marketplace.EbayMarketplaceService.get_item_detail", new=_fake_get_item),
+                patch("backend.services.ebay_marketplace.EbayMarketplaceService.search_marketplace_insights", new=_fake_insights),
+            ):
+                r_ok = self.client.post(
+                    "/api/competitor/analyze",
+                    headers=headers,
+                    json={"seller_username": "https://www.ebay.com/str/top_kitchen_usa", "window_days": 30},
+                )
+        finally:
+            reload_ebay_env("production", "", "", enable_marketplace_insights=False)
+
+        self.assertEqual(r_ok.status_code, 200, r_ok.text)
+        body = r_ok.json()
+        self.assertEqual(body["seller_username"], "top_kitchen_usa")
+        # Top-selling item (c2, 20 sold) MUST be sorted above slow item (c1)
+        self.assertEqual(body["products"][0]["ebay_item_id"], "v1|c2|0")
+        # 30d window includes only c2 (20 * $40 = $800); 90d includes c2 + c1 ($800 + $50 = $850); 7d = $0
+        self.assertEqual(body["windows"]["7"]["verified_sold_items"], 0)
+        self.assertEqual(body["windows"]["15"]["verified_sold_items"], 20)
+        self.assertEqual(body["windows"]["30"]["verified_revenue_usd"], 800.0)
+        self.assertEqual(body["windows"]["90"]["verified_sold_items"], 25)
+        self.assertEqual(body["windows"]["90"]["verified_revenue_usd"], 850.0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

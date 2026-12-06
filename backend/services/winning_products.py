@@ -1,19 +1,18 @@
 """
 Market Lens — 100 Winning Products Automated Discovery Engine
-Strictly scoped to: eBay USA (EBAY_US) -> Home & Kitchen ONLY.
-
-Behavior:
-1. User clicks a single "Search" button — zero keywords, categories, or manual filters required.
-2. Rotates through a curated multi-subniche Home & Kitchen discovery matrix using official eBay APIs.
-3. Checks eBay Marketplace Insights API (if approved/enabled) for verified >=15 sales in last 30 days.
-4. If Marketplace Insights API is unavailable, uses official eBay Browse API active listings and
-   honestly marks 30-day verified sales as Unavailable (NEVER fabricates 15+ sales!).
-5. Removes duplicates (by ebay_item_id and normalized title fingerprint).
-6. Excludes previously shown product IDs from the user's winning_discovery_history so consecutive
-   searches surface fresh products.
-7. If fewer than 100 qualifying products are found, returns the exact number found — NEVER pads
-   with fake products.
+Supports ALL eBay USA (EBAY_US) Categories & Subcategories (with Home & Kitchen as default):
+1. User selects Category -> Subcategory (or All Categories) and clicks Search.
+2. Rotates through curated sub-niche discovery seeds via official eBay Browse API v1.
+3. Checks eBay Marketplace Insights API (if approved/enabled) for >= 15 verified sales strictly
+   within the last 30 days (verifying `lastSoldDate` <= 30 days).
+4. Enriches top items with Browse `getItem` (`estimatedSoldQuantity` lifetime sold & `brand`) while
+   strictly separating lifetime sold from last-30-days verified sales.
+5. Filters out Private Label listings when `exclude_private_label=True`.
+6. Removes duplicates and excludes ALL previously shown IDs, saved products, and previously seen
+   title fingerprints so consecutive runs always discover fresh items.
+7. Never fabricates missing 30-day sales or pads fewer than 100 results.
 """
+import asyncio
 import hashlib
 import json
 import re
@@ -23,55 +22,85 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from backend.config import get_ebay_runtime_config
 from backend.database import db_session, row_to_dict, rows_to_dicts, utc_now_iso
 from backend.services.analytics_engine import enrich_product_list
+from backend.services.category_catalog import get_seeds_for_selection, resolve_category_label
 from backend.services.ebay_auth import EbayCredentialsMissingError
 from backend.services.ebay_client import EbayAPIClient, EbayAPIError, EbayScopeUnavailableError
+from backend.services.ebay_marketplace import EbayMarketplaceService
+from backend.services.private_label import annotate_and_filter_private_label
 
-# Automated Home & Kitchen sub-niche seed matrix (official EBAY_US Home & Kitchen category IDs)
-HOME_KITCHEN_DISCOVERY_SEEDS: List[Tuple[str, str]] = [
-    ("stainless steel kitchen organizer", "43510"),
-    ("air fryer silicone liners", "20667"),
-    ("cast iron skillet cookware", "20628"),
-    ("glass food storage containers", "43510"),
-    ("espresso coffee grinder", "20670"),
-    ("nonstick baking sheet set", "25464"),
-    ("bamboo drawer organizer kitchen", "43510"),
-    ("electric kettle gooseneck", "20667"),
-    ("chef knife set stainless", "20648"),
-    ("insulated tumbler stainless steel", "20650"),
-    ("microfiber bed sheet set", "20444"),
-    ("bathroom shower caddy organizer", "26677"),
-    ("under sink kitchen organizer", "43502"),
-    ("garlic press vegetable chopper", "20635"),
-    ("ceramic dinnerware set", "20637"),
-    ("silicone cooking utensils set", "20635"),
-    ("led under cabinet kitchen light", "20697"),
-    ("memory foam bath mat", "26677"),
-    ("spice rack organizer countertop", "43510"),
-    ("cordless stick vacuum cleaner", "115993"),
-]
+# Kept for backwards compatibility with imports/tests
+HOME_KITCHEN_DISCOVERY_SEEDS: List[Tuple[str, str]] = get_seeds_for_selection("11700", None)
 
 
 def _title_fingerprint(title: str) -> str:
-    tokens = re.findall(r"[a-z0-9]+", title.lower())
+    tokens = re.findall(r"[a-z0-9]+", (title or "").lower())
     core = " ".join(sorted(set(tokens[:8])))
     return hashlib.md5(core.encode("utf-8")).hexdigest()
 
 
-def get_previously_displayed_ids(user_id: str, limit: int = 1000) -> Set[str]:
+def get_previously_displayed_ids(user_id: str) -> Set[str]:
+    """Return ALL item IDs already displayed in winning runs OR saved by this user."""
+    ids: Set[str] = set()
     with db_session() as conn:
-        rows = conn.execute(
+        hist_rows = conn.execute(
+            "SELECT ebay_item_id FROM winning_discovery_history WHERE user_id = ?",
+            (user_id,),
+        ).fetchall()
+        saved_rows = conn.execute(
+            "SELECT ebay_item_id FROM saved_products WHERE user_id = ?",
+            (user_id,),
+        ).fetchall()
+    for r in hist_rows:
+        if r["ebay_item_id"]:
+            ids.add(str(r["ebay_item_id"]))
+    for r in saved_rows:
+        if r["ebay_item_id"]:
+            ids.add(str(r["ebay_item_id"]))
+    return ids
+
+
+def get_previously_displayed_fingerprints(user_id: str, max_runs: int = 25) -> Set[str]:
+    """Collect title fingerprints from saved products and prior winning discovery runs."""
+    fps: Set[str] = set()
+    with db_session() as conn:
+        saved_rows = conn.execute(
+            "SELECT product_snapshot_json FROM saved_products WHERE user_id = ?",
+            (user_id,),
+        ).fetchall()
+        run_rows = conn.execute(
             """
-            SELECT ebay_item_id FROM winning_discovery_history
-            WHERE user_id = ?
-            ORDER BY id DESC
+            SELECT results_json FROM winning_discovery_runs
+            WHERE user_id = ? AND status = 'completed'
+            ORDER BY created_at DESC
             LIMIT ?
             """,
-            (user_id, limit),
+            (user_id, max_runs),
         ).fetchall()
-    return {r["ebay_item_id"] for r in rows}
+
+    for r in saved_rows:
+        try:
+            snap = json.loads(r["product_snapshot_json"] or "{}")
+            if snap.get("title"):
+                fps.add(_title_fingerprint(snap["title"]))
+        except Exception:
+            pass
+    for r in run_rows:
+        try:
+            items = json.loads(r["results_json"] or "[]")
+            for it in items:
+                if it.get("title"):
+                    fps.add(_title_fingerprint(it["title"]))
+        except Exception:
+            pass
+    return fps
 
 
-def create_discovery_run(user_id: str, min_verified_sales_30d: int = 15, target_count: int = 100) -> str:
+def create_discovery_run(
+    user_id: str,
+    min_verified_sales_30d: int = 15,
+    target_count: int = 100,
+    category_label: str = "Home & Garden (Home & Kitchen)",
+) -> str:
     run_id = str(uuid.uuid4())
     with db_session() as conn:
         conn.execute(
@@ -80,14 +109,15 @@ def create_discovery_run(user_id: str, min_verified_sales_30d: int = 15, target_
                 (id, user_id, status, progress_percent, progress_message, target_count,
                  qualifying_count, min_verified_sales_30d, verified_sales_available,
                  data_source, results_json, created_at)
-            VALUES (?, ?, 'queued', 0, 'Queued automated Home & Kitchen discovery...', ?, 0, ?, 0, ?, '[]', ?)
+            VALUES (?, ?, 'queued', 0, ?, ?, 0, ?, 0, ?, '[]', ?)
             """,
             (
                 run_id,
                 user_id,
+                f"Queued winning discovery ({category_label})...",
                 target_count,
                 min_verified_sales_30d,
-                "eBay Official APIs (EBAY_US Home & Kitchen)",
+                f"eBay Official APIs (EBAY_US • {category_label})",
                 utc_now_iso(),
             ),
         )
@@ -115,19 +145,31 @@ def deduplicate_and_filter_products(
     min_verified_sales_30d: int,
     verified_sales_available: bool,
     target_count: int = 100,
+    exclude_private_label: bool = True,
+    excluded_fingerprints: Optional[Set[str]] = None,
+    strict_30d_sales: bool = False,
 ) -> List[Dict[str, Any]]:
     """
-    Pure, testable deduplication, history-exclusion, qualification, and ranking pipeline.
-    - Removes duplicate ebay_item_id and near-duplicate titles.
-    - Excludes IDs already shown in previous searches for this user.
+    Pure, testable deduplication, history/saved exclusion, private-label exclusion, and 30d ranking pipeline.
+    - Removes duplicate ebay_item_id and near-duplicate titles (including across past runs/saved items).
+    - Excludes IDs already shown in previous searches OR saved by this user.
+    - Excludes Private Label listings when exclude_private_label is True.
     - When verified_sales_available is True, strictly enforces verified_sales_30d >= min_verified_sales_30d.
-    - Never invents missing sales or pads fewer than target_count results.
+    - When strict_30d_sales is True and verified_sales_available is False, returns [] rather than returning unverified items.
     """
+    if strict_30d_sales and not verified_sales_available:
+        return []
+
+    filtered_pl, _ = annotate_and_filter_private_label(
+        candidates,
+        exclude_private_label=exclude_private_label,
+    )
+
     seen_ids: Set[str] = set()
-    seen_fps: Set[str] = set()
+    seen_fps: Set[str] = set(excluded_fingerprints or set())
     qualified: List[Dict[str, Any]] = []
 
-    for item in candidates:
+    for item in filtered_pl:
         eid = str(item.get("ebay_item_id", "")).strip()
         if not eid or eid in excluded_ids or eid in seen_ids:
             continue
@@ -147,6 +189,7 @@ def deduplicate_and_filter_products(
     qualified.sort(
         key=lambda p: (
             p.get("verified_sales_30d") if p.get("verified_sales_30d") is not None else -1,
+            p.get("total_listing_sold_qty") if p.get("total_listing_sold_qty") is not None else -1,
             float(p.get("opportunity_score") or 0.0),
             float(p.get("seller_feedback_percent") or 0.0),
         ),
@@ -160,27 +203,33 @@ async def execute_winning_products_run(
     user_id: str,
     ebay_client: Optional[EbayAPIClient] = None,
     fee_settings: Optional[Dict[str, Any]] = None,
+    category_id: Optional[str] = "11700",
+    subcategory_id: Optional[str] = None,
+    min_verified_sales_30d: int = 15,
+    exclude_private_label: bool = True,
+    strict_30d_sales: bool = False,
 ) -> Dict[str, Any]:
-    """Execute the automated 100 Winning Products research job against official eBay APIs."""
-    client = ebay_client or EbayAPIClient()
+    """Execute automated 100 Winning Products research across the chosen Category & Subcategory."""
+    marketplace = EbayMarketplaceService()
+    category_label = resolve_category_label(category_id, subcategory_id)
     excluded_ids = get_previously_displayed_ids(user_id)
+    excluded_fps = get_previously_displayed_fingerprints(user_id)
 
-    # Rotate seed order based on number of past runs so consecutive runs explore different sub-niches first
+    seeds = get_seeds_for_selection(category_id, subcategory_id)
     with db_session() as conn:
         past_runs = conn.execute(
             "SELECT COUNT(*) AS cnt FROM winning_discovery_runs WHERE user_id = ?",
             (user_id,),
         ).fetchone()["cnt"]
-    rotation = (past_runs * 3) % len(HOME_KITCHEN_DISCOVERY_SEEDS)
-    ordered_seeds = HOME_KITCHEN_DISCOVERY_SEEDS[rotation:] + HOME_KITCHEN_DISCOVERY_SEEDS[:rotation]
+    rotation = (past_runs * 2) % max(1, len(seeds))
+    ordered_seeds = seeds[rotation:] + seeds[:rotation]
 
-    _update_run_progress(run_id, "running", 5, "Connecting to official eBay USA Home & Kitchen APIs...")
+    _update_run_progress(run_id, "running", 5, f"Connecting to eBay USA APIs ({category_label})...")
 
-    if not client.auth.is_configured:
+    if not marketplace.auth.is_configured:
         err_msg = (
             "Official eBay API credentials are not configured. Set EBAY_CLIENT_ID and EBAY_CLIENT_SECRET "
-            "in your .env file to run live automated 100 Winning Products discovery. Market Lens never "
-            "displays fabricated or static sample products as live search results."
+            "in Render Environment or Settings to run live 100 Winning Products discovery."
         )
         _update_run_progress(
             run_id,
@@ -194,6 +243,7 @@ async def execute_winning_products_run(
 
     collected: List[Dict[str, Any]] = []
     verified_sales_map: Dict[str, int] = {}
+    last_sold_map: Dict[str, str] = {}
     verified_sales_available = False
     insights_checked = False
     data_sources_used: Set[str] = set()
@@ -202,33 +252,42 @@ async def execute_winning_products_run(
     total_seeds = len(ordered_seeds)
     try:
         for idx, (seed_query, cat_id) in enumerate(ordered_seeds):
-            pct = min(90, 10 + int(((idx + 1) / total_seeds) * 75))
+            pct = min(82, 10 + int(((idx + 1) / max(1, total_seeds)) * 68))
             _update_run_progress(
                 run_id,
                 "running",
                 pct,
-                f"Researching eBay USA Home & Kitchen sub-niche {idx + 1}/{total_seeds}: {seed_query}...",
+                f"Scanning {category_label} ({idx + 1}/{total_seeds}): {seed_query}...",
             )
 
-            # 1. Try Marketplace Insights API once/per-seed if enabled for verified 30-day sales
+            # 1. Check Marketplace Insights strictly within last 30 days (`lastSoldDate <= 30d`)
             if insights_enabled and (not insights_checked or verified_sales_available):
                 insights_checked = True
                 try:
-                    sold_res = await client.search_verified_sold_items(
-                        query=seed_query, category_id=cat_id, limit=50, user_id=user_id
+                    sold_res = await marketplace.search_marketplace_insights(
+                        query=seed_query,
+                        category_id=cat_id,
+                        days_window=30,
+                        limit=50,
+                        user_id=user_id,
                     )
                     verified_sales_available = True
-                    data_sources_used.add("eBay Marketplace Insights API v1_beta")
+                    data_sources_used.add("eBay Marketplace Insights v1_beta (30d Window)")
                     for s_item in sold_res.get("items", []):
                         sid = str(s_item.get("itemId", ""))
                         qty = s_item.get("totalSoldQuantity")
                         if sid and qty is not None:
                             verified_sales_map[sid] = int(qty)
+                            if s_item.get("lastSoldDate"):
+                                last_sold_map[sid] = str(s_item["lastSoldDate"])
                 except EbayScopeUnavailableError:
                     verified_sales_available = False
 
-            # 2. Fetch active listings from official eBay Browse API v1
-            browse_res = await client.search_active_home_kitchen(
+            if strict_30d_sales and not verified_sales_available:
+                break
+
+            # 2. Fetch active Browse API listings for selected Category/Subcategory
+            browse_res = await marketplace.search_browse(
                 query=seed_query,
                 category_id=cat_id,
                 condition="NEW",
@@ -242,28 +301,72 @@ async def execute_winning_products_run(
                 verified_sales_map=verified_sales_map,
                 fee_settings=fee_settings,
             )
+            for prod in enriched_batch["products"]:
+                eid = prod.get("ebay_item_id")
+                if eid in last_sold_map:
+                    prod["last_sold_date"] = last_sold_map[eid]
             collected.extend(enriched_batch["products"])
 
-            # Early stop once we have plenty of fresh candidates
             unique_fresh = deduplicate_and_filter_products(
                 collected,
                 excluded_ids=excluded_ids,
-                min_verified_sales_30d=15,
+                min_verified_sales_30d=min_verified_sales_30d,
                 verified_sales_available=verified_sales_available,
                 target_count=100,
+                exclude_private_label=exclude_private_label,
+                excluded_fingerprints=excluded_fps,
+                strict_30d_sales=strict_30d_sales,
             )
             if len(unique_fresh) >= 100:
                 break
 
+        # 3. Enrich top candidate pool with Browse getItem (`estimatedSoldQuantity` lifetime & `brand`)
+        if collected and not (strict_30d_sales and not verified_sales_available):
+            _update_run_progress(
+                run_id,
+                "running",
+                88,
+                f"Checking brand/private-label signals & lifetime getItem details for {category_label}...",
+            )
+            pre_ranked = deduplicate_and_filter_products(
+                collected,
+                excluded_ids=excluded_ids,
+                min_verified_sales_30d=min_verified_sales_30d,
+                verified_sales_available=verified_sales_available,
+                target_count=120,
+                exclude_private_label=False,
+                excluded_fingerprints=excluded_fps,
+                strict_30d_sales=strict_30d_sales,
+            )
+            sem = asyncio.Semaphore(5)
+
+            async def _enrich_one(item: Dict[str, Any]) -> None:
+                async with sem:
+                    try:
+                        detail = await marketplace.get_item_detail(item["ebay_item_id"], user_id=user_id)
+                        if detail.get("total_listing_sold_qty") is not None:
+                            item["total_listing_sold_qty"] = detail["total_listing_sold_qty"]
+                        if detail.get("brand") and not item.get("brand"):
+                            item["brand"] = detail["brand"]
+                    except Exception:
+                        pass
+
+            await asyncio.gather(*[_enrich_one(it) for it in pre_ranked[:20]])
+            if any(it.get("total_listing_sold_qty") is not None for it in pre_ranked[:20]):
+                data_sources_used.add("eBay Browse getItem (Lifetime Qty)")
+
         final_products = deduplicate_and_filter_products(
             collected,
             excluded_ids=excluded_ids,
-            min_verified_sales_30d=15,
+            min_verified_sales_30d=min_verified_sales_30d,
             verified_sales_available=verified_sales_available,
             target_count=100,
+            exclude_private_label=exclude_private_label,
+            excluded_fingerprints=excluded_fps,
+            strict_30d_sales=strict_30d_sales,
         )
 
-        # Record displayed IDs in user's discovery history to prevent repetition across consecutive searches
+        # Record displayed IDs so future runs always discover new unseen products
         now = utc_now_iso()
         with db_session() as conn:
             for prod in final_products:
@@ -276,14 +379,24 @@ async def execute_winning_products_run(
                 )
 
         source_str = " + ".join(sorted(data_sources_used)) or "eBay Browse API v1"
-        note_msg = (
-            f"Discovered {len(final_products)} qualifying Home & Kitchen products with verified 30-day sales."
-            if verified_sales_available
-            else (
-                f"Discovered {len(final_products)} fresh Home & Kitchen products via eBay Browse API. "
-                "30-day verified sales are marked Unavailable (requires Marketplace Insights API approval)."
+        pl_label = "Private Label excluded" if exclude_private_label else "All brands included"
+        if strict_30d_sales and not verified_sales_available:
+            note_msg = (
+                f"Strict 30-day >= {min_verified_sales_30d} sales mode is enabled, but eBay Marketplace Insights API "
+                "approval (`buy.marketplace.insights`) is not active on this developer key. "
+                "Lifetime sold quantity from Browse getItem cannot verify last-30-days velocity, so 0 unverified items were returned."
             )
-        )
+        elif verified_sales_available:
+            note_msg = (
+                f"Discovered {len(final_products)} fresh {category_label} products with >= {min_verified_sales_30d} "
+                f"verified sales in the last 30 days ({pl_label})."
+            )
+        else:
+            note_msg = (
+                f"Discovered {len(final_products)} fresh {category_label} products ({pl_label}; excluded all saved/seen items). "
+                "Last-30-days verified sales are marked Unavailable (requires eBay Marketplace Insights approval; "
+                "getItem Lifetime Sold is shown separately where exposed)."
+            )
 
         _update_run_progress(
             run_id,
