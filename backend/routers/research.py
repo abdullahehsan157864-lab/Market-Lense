@@ -2,6 +2,7 @@
 Market Lens — Product Research, History, Saved Products & Export Router
 Strictly scoped to eBay USA -> Home & Kitchen.
 """
+import asyncio
 import json
 import uuid
 from typing import Any, Dict, List, Optional
@@ -27,6 +28,7 @@ from backend.services.ebay_client import EbayAPIClient, EbayAPIError, EbayScopeU
 from backend.services.ebay_marketplace import EbayMarketplaceService
 from backend.services.exporter import generate_csv_bytes, generate_xlsx_bytes
 from backend.services.private_label import annotate_and_filter_private_label
+from backend.services.sales_velocity import apply_sales_velocity_to_list
 from backend.services.subscription import enforce_quota
 
 router = APIRouter(prefix="/api/research", tags=["Product Research"])
@@ -138,6 +140,28 @@ async def search_products(
         except EbayScopeUnavailableError:
             pass
 
+    # Enrich top results concurrently with Browse getItem (`estimatedSoldQuantity` & listing age)
+    if browse_res["items"]:
+        svc_detail = EbayMarketplaceService()
+        sem = asyncio.Semaphore(5)
+
+        async def _enrich_search_item(it: Dict[str, Any]) -> None:
+            async with sem:
+                try:
+                    det = await svc_detail.get_item_detail(it["ebay_item_id"], user_id=current_user["id"])
+                    if det.get("total_listing_sold_qty") is not None:
+                        it["total_listing_sold_qty"] = det["total_listing_sold_qty"]
+                    if det.get("brand") and not it.get("brand"):
+                        it["brand"] = det["brand"]
+                    if det.get("item_creation_date") and not it.get("item_creation_date"):
+                        it["item_creation_date"] = det["item_creation_date"]
+                except Exception:
+                    pass
+
+        await asyncio.gather(*[_enrich_search_item(it) for it in browse_res["items"][:15]])
+        if any(it.get("total_listing_sold_qty") is not None for it in browse_res["items"][:15]):
+            data_source = f"{data_source} + getItem"
+
     enriched = enrich_product_list(
         items=browse_res["items"],
         total_marketplace_matches=browse_res["total_marketplace_matches"],
@@ -148,6 +172,7 @@ async def search_products(
         enriched["products"],
         exclude_private_label=False,
     )
+    enriched["products"] = apply_sales_velocity_to_list(enriched["products"], record_snapshot=True)
 
     with db_session() as conn:
         # Upsert researched products

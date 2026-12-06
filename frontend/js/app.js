@@ -26,7 +26,7 @@
     "winning-products": ["100 Winning Products", "Category & subcategory winning product discovery with 30d velocity & private-label filter"],
     "research-history": ["Research History", "Your private, user-isolated research sessions"],
     "saved-products": ["Saved Products", "Your curated shortlist (auto-excluded from future winning runs)"],
-    settings: ["Settings", "Theme, default fee schedule, eBay API status & database backups"],
+    settings: ["Settings", "Theme, default fee schedule & research workspace options"],
     account: ["Account & Subscription", "Profile security, daily quotas & commercial subscription tiers"],
   };
 
@@ -300,7 +300,16 @@
     $("pr-results-meta").textContent = `Source: ${res.data_source} • Fetched: ${res.fetched_at}`;
 
     const tbody = $("pr-table-body");
-    tbody.innerHTML = res.products.map((p, idx) => `
+    tbody.innerHTML = res.products.map((p, idx) => {
+      let salesCell = `<span class="badge neutral">Active Only</span>`;
+      if (p.verified_sales_30d != null) {
+        salesCell = `<span class="badge ok">${p.verified_sales_30d} verified</span>`;
+      } else if (p.est_30d_rate != null) {
+        salesCell = `<span class="badge info" title="${esc(p.velocity_source || "")}">~${p.est_30d_rate}/30d est.</span><div class="meta-text">${p.total_listing_sold_qty} total sold</div>`;
+      } else if (p.total_listing_sold_qty != null) {
+        salesCell = `<span class="badge info">${p.total_listing_sold_qty} lifetime</span>`;
+      }
+      return `
       <tr>
         <td>
           <div class="prod-cell">
@@ -312,7 +321,7 @@
           </div>
         </td>
         <td><strong>$${Number(p.price_usd).toFixed(2)}</strong></td>
-        <td>${p.verified_sales_30d != null ? `<span class="badge ok">${p.verified_sales_30d} verified</span>` : `<span class="badge neutral">Unavailable</span>`}</td>
+        <td>${salesCell}</td>
         <td>${p.active_listings_count ?? "-"}</td>
         <td><span class="badge ${p.competition_level === "Low" ? "ok" : p.competition_level === "Medium" ? "info" : "warn"}">${esc(p.competition_level || "-")}</span></td>
         <td><strong>${p.opportunity_score ?? "-"}</strong></td>
@@ -324,7 +333,8 @@
           </div>
         </td>
       </tr>
-    `).join("");
+    `;
+    }).join("");
 
     tbody.querySelectorAll("[data-detail-pr]").forEach((btn) => {
       btn.addEventListener("click", () => openProductModal(state.currentResearchProducts[Number(btn.dataset.detailPr)]));
@@ -376,13 +386,26 @@
     $("cr-stat-active").textContent = Number(win.active_listings || 0).toLocaleString();
     $("cr-stat-catalog").textContent = `Fetched ${win.fetched_listings || 0} • Catalog Value: $${Number(win.catalog_value_usd || 0).toFixed(2)}`;
 
-    $("cr-stat-sold-label").textContent = `Sold Items (${wKey}d Verified)`;
-    $("cr-stat-sold").textContent = win.verified_sold_items != null ? Number(win.verified_sold_items).toLocaleString() : "Unavailable";
-    $("cr-stat-lifetime").textContent = `getItem Lifetime Tracked: ${Number(win.lifetime_tracked_sold_qty || 0).toLocaleString()}`;
+    $("cr-stat-sold-label").textContent = win.verified_sold_items != null ? `Sold Items (${wKey}d Verified)` : `Sold Items (~${wKey}d Est. Avg)`;
+    if (win.verified_sold_items != null) {
+      $("cr-stat-sold").textContent = Number(win.verified_sold_items).toLocaleString();
+    } else if (win.estimated_window_sold != null) {
+      $("cr-stat-sold").textContent = `~${Number(win.estimated_window_sold).toLocaleString()}`;
+    } else {
+      $("cr-stat-sold").textContent = `${Number(win.lifetime_tracked_sold_qty || 0).toLocaleString()} (Life)`;
+    }
+    const deltaNote = win.tracked_snapshot_delta_qty > 0 ? ` • +${win.tracked_snapshot_delta_qty} Delta` : "";
+    $("cr-stat-lifetime").textContent = `getItem Lifetime Sold: ${Number(win.lifetime_tracked_sold_qty || 0).toLocaleString()}${deltaNote}`;
 
-    $("cr-stat-rev-label").textContent = `Sales Earnings (${wKey}d)`;
-    $("cr-stat-revenue").textContent = win.verified_revenue_usd != null ? `$${Number(win.verified_revenue_usd).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "Unavailable";
-    $("cr-stat-avg").textContent = `Avg Price: $${Number(win.average_price_usd || 0).toFixed(2)}`;
+    $("cr-stat-rev-label").textContent = win.verified_revenue_usd != null ? `Sales Earnings (${wKey}d Verified)` : `Est. Earnings (~${wKey}d Avg)`;
+    if (win.verified_revenue_usd != null) {
+      $("cr-stat-revenue").textContent = `$${Number(win.verified_revenue_usd).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    } else if (win.estimated_window_revenue_usd != null) {
+      $("cr-stat-revenue").textContent = `~$${Number(win.estimated_window_revenue_usd).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    } else {
+      $("cr-stat-revenue").textContent = `$${Number(win.lifetime_tracked_revenue_usd || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    }
+    $("cr-stat-avg").textContent = `Avg Price: $${Number(win.average_price_usd || 0).toFixed(2)} • Life Rev: $${Number(win.lifetime_tracked_revenue_usd || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 
     $("cr-stat-velocity").textContent = `${win.top_performers_count || 0} High / ${win.low_performers_count || 0} Low`;
     $("cr-stat-pl").textContent = `Private Label Flagged: ${win.private_label_count || 0}`;
@@ -392,20 +415,24 @@
       banner.className = "alert-banner ok";
       banner.textContent = `Verified ${wKey}-day sales & earnings from eBay Marketplace Insights API (checked via lastSoldDate), combined with Browse getItem lifetime sold tracking.`;
     } else {
-      banner.className = "alert-banner warn";
-      banner.textContent = `Store active catalog & getItem lifetime sold counts are live from eBay Browse API. Exact ${wKey}-day earnings require eBay Marketplace Insights approval (buy.marketplace.insights) — never fabricated.`;
+      banner.className = "alert-banner info";
+      banner.textContent = `Showing live eBay Browse catalog, real getItem Lifetime Sold (${Number(win.lifetime_tracked_sold_qty || 0).toLocaleString()} units), and transparent ~${wKey}d Est. Avg (Lifetime ÷ Listing Age) + Snapshot Tracking. Exact verified Insights dates remain gated behind eBay Marketplace Insights approval.`;
     }
     banner.classList.remove("hidden");
 
     $("cr-results-title").textContent = `Store "${res.seller_username}" — ${(res.products || []).length} Listings (${res.category_label})`;
     $("cr-results-meta").textContent = `Source: ${res.data_source} • Fetched: ${res.fetched_at}`;
-    $("cr-col-window-sold").textContent = `Sold (${wKey}d)`;
+    $("cr-col-window-sold").textContent = res.verified_sales_available ? `Sold (${wKey}d)` : `Est. (~${wKey}d)`;
 
     // Re-sort client-side by selected window so switching 7d/15d/30d/90d keeps top performers on top
+    const wMult = Number(wKey) / 30.0;
     const sortedProducts = [...(res.products || [])].sort((a, b) => {
       const aw = (a.sales_by_window && a.sales_by_window[wKey] != null) ? a.sales_by_window[wKey] : -1;
       const bw = (b.sales_by_window && b.sales_by_window[wKey] != null) ? b.sales_by_window[wKey] : -1;
       if (bw !== aw) return bw - aw;
+      const ae = a.est_30d_rate != null ? a.est_30d_rate : -1;
+      const be = b.est_30d_rate != null ? b.est_30d_rate : -1;
+      if (be !== ae) return be - ae;
       const al = a.total_listing_sold_qty != null ? a.total_listing_sold_qty : -1;
       const bl = b.total_listing_sold_qty != null ? b.total_listing_sold_qty : -1;
       if (bl !== al) return bl - al;
@@ -420,9 +447,19 @@
 
     tbody.innerHTML = sortedProducts.map((p, idx) => {
       const wSold = p.sales_by_window ? p.sales_by_window[wKey] : p.verified_sales_30d;
+      const estWSold = p.est_30d_rate != null ? Math.round(p.est_30d_rate * wMult) : null;
+      let soldBadge = `<span class="badge neutral">No getItem qty</span>`;
+      if (wSold != null) {
+        soldBadge = `<span class="badge ok">${wSold} verified</span>`;
+      } else if (estWSold != null) {
+        soldBadge = `<span class="badge info" title="${esc(p.velocity_source || "")}">~${estWSold} est.</span>`;
+      } else if (p.total_listing_sold_qty != null) {
+        soldBadge = `<span class="badge info">${p.total_listing_sold_qty} total</span>`;
+      }
       const plBadge = p.is_private_label
         ? `<span class="badge warn" title="${esc(p.private_label_reason || "")}">Private Label</span>`
         : `<span class="badge neutral">${esc(p.brand_type || "Standard")}</span>`;
+      const deltaTag = p.tracked_delta_qty != null ? ` <span class="badge ok">+${p.tracked_delta_qty} new</span>` : "";
       return `
         <tr>
           <td>
@@ -438,11 +475,11 @@
             </div>
           </td>
           <td><strong>$${Number(p.price_usd || 0).toFixed(2)}</strong></td>
-          <td>${wSold != null ? `<span class="badge ok">${wSold} sold</span>` : `<span class="badge neutral">Unavailable</span>`}</td>
-          <td>${p.total_listing_sold_qty != null ? `<strong>${p.total_listing_sold_qty}</strong> <span class="meta-text">total</span>` : `<span class="meta-text">Not exposed</span>`}</td>
+          <td>${soldBadge}</td>
+          <td>${p.total_listing_sold_qty != null ? `<strong>${p.total_listing_sold_qty}</strong> <span class="meta-text">total</span>${deltaTag}` : `<span class="meta-text">Not exposed</span>`}</td>
           <td>$${Number(p.estimated_unit_profit || 0).toFixed(2)}</td>
           <td><strong>${p.opportunity_score ?? "-"}</strong></td>
-          <td class="meta-text">${p.last_sold_date ? esc(String(p.last_sold_date).slice(0, 10)) : "-"}</td>
+          <td class="meta-text">${p.last_sold_date ? esc(String(p.last_sold_date).slice(0, 10)) : (p.listing_age_days ? `${p.listing_age_days}d active` : "-")}</td>
           <td>
             <div class="btn-row">
               <button class="btn btn-secondary btn-sm" data-detail-cr="${idx}">Details</button>
@@ -713,13 +750,13 @@
           </div>
           <div class="product-card-metrics">
             <div class="metric-kv"><span>Price</span><strong>$${Number(p.price_usd).toFixed(2)}</strong></div>
-            <div class="metric-kv"><span>Verified Sales (30d)</span><strong>${p.verified_sales_30d != null ? p.verified_sales_30d : "Unavailable"}</strong></div>
+            <div class="metric-kv"><span>30d Sales / Est. Avg</span><strong>${p.verified_sales_30d != null ? `${p.verified_sales_30d} verified` : (p.est_30d_rate != null ? `~${p.est_30d_rate}/30d est.` : "Active Only")}</strong></div>
             <div class="metric-kv"><span>Lifetime Sold (getItem)</span><strong>${p.total_listing_sold_qty != null ? p.total_listing_sold_qty : "Not exposed"}</strong></div>
             <div class="metric-kv"><span>Competition</span><strong>${esc(p.competition_level || "-")}</strong></div>
-            <div class="metric-kv"><span>Est. Monthly Rev</span><strong>${p.estimated_monthly_revenue != null ? "$" + Number(p.estimated_monthly_revenue).toFixed(0) : "Unavailable"}</strong></div>
+            <div class="metric-kv"><span>Est. 30d / Life Rev</span><strong>${p.estimated_monthly_revenue != null ? "$" + Number(p.estimated_monthly_revenue).toFixed(0) : (p.est_30d_revenue != null ? "~$" + Number(p.est_30d_revenue).toFixed(0) : (p.lifetime_revenue_usd != null ? "$" + Number(p.lifetime_revenue_usd).toFixed(0) + " life" : "N/A"))}</strong></div>
             <div class="metric-kv"><span>Est. Profit</span><strong>$${Number(p.estimated_unit_profit || 0).toFixed(2)}</strong></div>
             <div class="metric-kv"><span>Opportunity</span><strong>${p.opportunity_score ?? "-"}/100</strong></div>
-            <div class="metric-kv"><span>Researched</span><strong>${esc((p.last_researched_at || "").slice(0, 10))}</strong></div>
+            <div class="metric-kv"><span>Listing Age</span><strong>${p.listing_age_days != null ? `${p.listing_age_days}d` : esc((p.last_researched_at || "").slice(0, 10))}</strong></div>
           </div>
           <div class="product-card-actions">
             <button class="btn btn-primary btn-sm" style="flex:1" data-detail-wp="${idx}">Research View</button>
@@ -764,8 +801,10 @@
           <div class="breakdown-item"><span>eBay Item ID</span><strong>${esc(p.ebay_item_id)}</strong></div>
           <div class="breakdown-item"><span>Category</span><strong>${esc(p.category_name)} (${esc(p.category_id)})</strong></div>
           <div class="breakdown-item"><span>Current Price</span><strong>$${Number(p.price_usd).toFixed(2)}</strong></div>
-          <div class="breakdown-item"><span>Verified Sales (30d)</span><strong>${p.verified_sales_30d != null ? p.verified_sales_30d : "Unavailable"}</strong></div>
-          <div class="breakdown-item"><span>Lifetime Listing Sold Qty</span><strong id="modal-sold-qty">${p.total_listing_sold_qty != null ? p.total_listing_sold_qty : "Unavailable"}</strong></div>
+          <div class="breakdown-item"><span>Verified Sales (30d)</span><strong>${p.verified_sales_30d != null ? p.verified_sales_30d : "Requires Insights API"}</strong></div>
+          <div class="breakdown-item"><span>Est. 30d Avg Rate (Lifetime / Age)</span><strong>${p.est_30d_rate != null ? `~${p.est_30d_rate}/30d` : "N/A"}</strong></div>
+          <div class="breakdown-item"><span>Lifetime Listing Sold Qty</span><strong id="modal-sold-qty">${p.total_listing_sold_qty != null ? p.total_listing_sold_qty : "Not exposed"}</strong></div>
+          <div class="breakdown-item"><span>Snapshot Tracked Delta</span><strong>${p.tracked_delta_qty != null ? `+${p.tracked_delta_qty} (${p.tracked_delta_days || 0}d)` : "First Snapshot Logged"}</strong></div>
           <div class="breakdown-item"><span>Active Listings</span><strong>${p.active_listings_count ?? "-"}</strong></div>
           <div class="breakdown-item"><span>Competition / Demand</span><strong>${esc(p.competition_level || "-")} / ${esc(p.demand_level || "-")}</strong></div>
           <div class="breakdown-item"><span>Opportunity Score</span><strong>${p.opportunity_score ?? "-"}/100</strong></div>

@@ -282,12 +282,22 @@ CREATE TABLE IF NOT EXISTS ebay_deletion_logs (
     processed_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS item_sales_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ebay_item_id TEXT NOT NULL,
+    seller_username TEXT,
+    price_usd REAL NOT NULL DEFAULT 0.0,
+    sold_qty INTEGER NOT NULL,
+    captured_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_research_user_created ON research_sessions(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_saved_user_created ON saved_products(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_winning_runs_user ON winning_discovery_runs(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_winning_history_user_item ON winning_discovery_history(user_id, ebay_item_id);
 CREATE INDEX IF NOT EXISTS idx_api_usage_user_date ON api_usage_logs(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ebay_deletion_processed ON ebay_deletion_logs(processed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_item_snapshots_item_time ON item_sales_snapshots(ebay_item_id, captured_at DESC);
 """
 
 
@@ -314,6 +324,15 @@ def init_db(db_path: Optional[str] = None) -> None:
             processed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
         CREATE INDEX IF NOT EXISTS idx_ebay_deletion_processed ON ebay_deletion_logs(processed_at DESC);
+        CREATE TABLE IF NOT EXISTS item_sales_snapshots (
+            id SERIAL PRIMARY KEY,
+            ebay_item_id TEXT NOT NULL,
+            seller_username TEXT,
+            price_usd DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+            sold_qty INTEGER NOT NULL,
+            captured_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_item_snapshots_item_time ON item_sales_snapshots(ebay_item_id, captured_at DESC);
         """
         with db_session(db_path) as conn:
             if pg_sql.strip():

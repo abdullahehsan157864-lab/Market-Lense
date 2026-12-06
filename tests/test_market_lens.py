@@ -865,6 +865,45 @@ class TestMarketLensSuite(unittest.TestCase):
         self.assertEqual(svg.status_code, 200)
         self.assertIn("<svg", svg.text)
 
+    # 16. Sales Velocity Run-Rate & Database Snapshot Delta Tracking
+    def test_16_sales_velocity_est_rate_and_snapshot_delta(self) -> None:
+        from datetime import datetime, timedelta, timezone
+
+        from backend.services.sales_velocity import compute_listing_velocity
+
+        t0 = datetime(2026, 11, 20, 12, 0, 0, tzinfo=timezone.utc)
+        created = (t0 - timedelta(days=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        # Day 0: 150 lifetime sold over 90 days (3 months) -> ~50.0/30d est. rate
+        v1 = compute_listing_velocity(
+            ebay_item_id="v1|snap_100|0",
+            price_usd=20.0,
+            total_listing_sold_qty=150,
+            item_creation_date=created,
+            seller_username="demo_store",
+            now_dt=t0,
+            record_snapshot=True,
+        )
+        self.assertEqual(v1["lifetime_revenue_usd"], 3000.0)
+        self.assertEqual(v1["est_30d_rate"], 50.0)
+        self.assertEqual(v1["est_30d_revenue"], 1000.0)
+        self.assertIsNone(v1["tracked_delta_qty"])
+
+        # Day 5: sold count grew from 150 -> 168 (+18 real observed sales!)
+        t5 = t0 + timedelta(days=5)
+        v2 = compute_listing_velocity(
+            ebay_item_id="v1|snap_100|0",
+            price_usd=20.0,
+            total_listing_sold_qty=168,
+            item_creation_date=created,
+            seller_username="demo_store",
+            now_dt=t5,
+            record_snapshot=True,
+        )
+        self.assertEqual(v2["tracked_delta_qty"], 18)
+        self.assertEqual(v2["tracked_delta_days"], 5)
+        self.assertIn("Observed Delta", v2["velocity_source"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -27,6 +27,7 @@ from backend.services.ebay_auth import EbayCredentialsMissingError
 from backend.services.ebay_client import EbayAPIClient, EbayAPIError, EbayScopeUnavailableError
 from backend.services.ebay_marketplace import EbayMarketplaceService
 from backend.services.private_label import annotate_and_filter_private_label
+from backend.services.sales_velocity import apply_sales_velocity_to_list
 
 # Kept for backwards compatibility with imports/tests
 HOME_KITCHEN_DISCOVERY_SEEDS: List[Tuple[str, str]] = get_seeds_for_selection("11700", None)
@@ -189,6 +190,7 @@ def deduplicate_and_filter_products(
     qualified.sort(
         key=lambda p: (
             p.get("verified_sales_30d") if p.get("verified_sales_30d") is not None else -1,
+            p.get("est_30d_rate") if p.get("est_30d_rate") is not None else -1.0,
             p.get("total_listing_sold_qty") if p.get("total_listing_sold_qty") is not None else -1,
             float(p.get("opportunity_score") or 0.0),
             float(p.get("seller_feedback_percent") or 0.0),
@@ -348,13 +350,16 @@ async def execute_winning_products_run(
                             item["total_listing_sold_qty"] = detail["total_listing_sold_qty"]
                         if detail.get("brand") and not item.get("brand"):
                             item["brand"] = detail["brand"]
+                        if detail.get("item_creation_date") and not item.get("item_creation_date"):
+                            item["item_creation_date"] = detail["item_creation_date"]
                     except Exception:
                         pass
 
-            await asyncio.gather(*[_enrich_one(it) for it in pre_ranked[:20]])
-            if any(it.get("total_listing_sold_qty") is not None for it in pre_ranked[:20]):
-                data_sources_used.add("eBay Browse getItem (Lifetime Qty)")
+            await asyncio.gather(*[_enrich_one(it) for it in pre_ranked[:25]])
+            if any(it.get("total_listing_sold_qty") is not None for it in pre_ranked[:25]):
+                data_sources_used.add("eBay Browse getItem (Lifetime Qty & Est. 30d Rate)")
 
+        collected = apply_sales_velocity_to_list(collected, record_snapshot=False)
         final_products = deduplicate_and_filter_products(
             collected,
             excluded_ids=excluded_ids,
@@ -365,6 +370,7 @@ async def execute_winning_products_run(
             excluded_fingerprints=excluded_fps,
             strict_30d_sales=strict_30d_sales,
         )
+        final_products = apply_sales_velocity_to_list(final_products, record_snapshot=True)
 
         # Record displayed IDs so future runs always discover new unseen products
         now = utc_now_iso()

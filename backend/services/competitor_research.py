@@ -19,6 +19,7 @@ from backend.services.category_catalog import resolve_category_label
 from backend.services.ebay_client import EbayScopeUnavailableError
 from backend.services.ebay_marketplace import EbayMarketplaceService, is_within_days
 from backend.services.private_label import annotate_and_filter_private_label
+from backend.services.sales_velocity import apply_sales_velocity_to_list
 
 
 def clean_seller_username(raw_input: str) -> str:
@@ -50,6 +51,18 @@ def build_competitor_windows(
         for p in listings
         if p.get("total_listing_sold_qty") is not None
     )
+    lifetime_tracked_revenue = round(
+        sum(float(p["lifetime_revenue_usd"]) for p in listings if p.get("lifetime_revenue_usd") is not None),
+        2,
+    )
+    tracked_delta_total = sum(
+        int(p["tracked_delta_qty"])
+        for p in listings
+        if p.get("tracked_delta_qty") is not None
+    )
+    has_est_rates = any(p.get("est_30d_rate") is not None for p in listings)
+    base_30d_est_sold = sum(float(p.get("est_30d_rate") or 0.0) for p in listings)
+    base_30d_est_rev = sum(float(p.get("est_30d_revenue") or 0.0) for p in listings)
     pl_count = sum(1 for p in listings if p.get("is_private_label"))
 
     # Map itemId -> active price fallback
@@ -62,6 +75,9 @@ def build_competitor_windows(
         revenue_usd: Optional[float] = None
         high_velocity_count = 0
         low_velocity_count = 0
+
+        est_window_sold: Optional[int] = round(base_30d_est_sold * (days / 30.0)) if has_est_rates else None
+        est_window_rev: Optional[float] = round(base_30d_est_rev * (days / 30.0), 2) if has_est_rates else None
 
         if verified_sales_available:
             sold_units = 0
@@ -102,7 +118,11 @@ def build_competitor_windows(
             "verified_sold_items": sold_units,
             "verified_sold_listings": sold_listings_count,
             "verified_revenue_usd": revenue_usd,
+            "estimated_window_sold": est_window_sold,
+            "estimated_window_revenue_usd": est_window_rev,
             "lifetime_tracked_sold_qty": lifetime_tracked_sold,
+            "lifetime_tracked_revenue_usd": lifetime_tracked_revenue,
+            "tracked_snapshot_delta_qty": tracked_delta_total,
             "top_performers_count": high_velocity_count,
             "low_performers_count": low_velocity_count,
             "private_label_count": pl_count,
@@ -157,6 +177,8 @@ async def analyze_competitor_store(
                     it["estimated_remaining_qty"] = det["estimated_remaining_qty"]
                 if det.get("brand") and not it.get("brand"):
                     it["brand"] = det["brand"]
+                if det.get("item_creation_date") and not it.get("item_creation_date"):
+                    it["item_creation_date"] = det["item_creation_date"]
             except Exception:
                 pass
 
@@ -218,11 +240,12 @@ async def analyze_competitor_store(
             for w in ("7", "15", "30", "90")
         }
 
-    # Private Label annotation & optional exclusion
+    # Private Label annotation & optional exclusion + transparent getItem velocity & snapshot delta
     annotated_items, pl_excluded = annotate_and_filter_private_label(
         enriched_items,
         exclude_private_label=exclude_private_label,
     )
+    annotated_items = apply_sales_velocity_to_list(annotated_items, record_snapshot=True)
 
     # Sort top sellers / top-performing items to the top, lower/0-sale items below
     w_key = str(window_days if window_days in (7, 15, 30, 90) else 30)
@@ -232,6 +255,7 @@ async def analyze_competitor_store(
             if (p.get("sales_by_window") or {}).get(w_key) is not None
             else -1,
             p.get("verified_sales_30d") if p.get("verified_sales_30d") is not None else -1,
+            p.get("est_30d_rate") if p.get("est_30d_rate") is not None else -1.0,
             p.get("total_listing_sold_qty") if p.get("total_listing_sold_qty") is not None else -1,
             float(p.get("opportunity_score") or 0.0),
             float(p.get("price_usd") or 0.0),
