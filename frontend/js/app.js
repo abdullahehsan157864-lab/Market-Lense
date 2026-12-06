@@ -106,15 +106,28 @@
     if (sectionId === "profit-calculator") runProfitCalculation();
   }
 
-  // ---- Auth ----
+  // ---- Auth & Public Front Page ----
   function showAuth() {
     $("auth-overlay").classList.remove("hidden");
     $("app-shell").classList.add("hidden");
+    if ($("auth-modal")) $("auth-modal").classList.add("hidden");
   }
 
   function showApp() {
     $("auth-overlay").classList.add("hidden");
+    if ($("auth-modal")) $("auth-modal").classList.add("hidden");
     $("app-shell").classList.remove("hidden");
+  }
+
+  function openAuthModal(mode = "login") {
+    const isReg = mode === "register";
+    $("tab-login").classList.toggle("active", !isReg);
+    $("tab-register").classList.toggle("active", isReg);
+    $("login-form").classList.toggle("hidden", isReg);
+    $("register-form").classList.toggle("hidden", !isReg);
+    if ($("auth-modal")) $("auth-modal").classList.remove("hidden");
+    const targetInput = isReg ? $("reg-name") : $("login-email");
+    if (targetInput) setTimeout(() => targetInput.focus(), 50);
   }
 
   async function bootstrapApp() {
@@ -155,13 +168,13 @@
       const banner = $("dashboard-api-banner");
       if (d.api_status.configured) {
         apiPill.className = "status-pill ok";
-        apiPill.textContent = `eBay API: Connected (${d.api_status.environment})`;
+        apiPill.textContent = "Market Data: Live (EBAY_US)";
         banner.classList.add("hidden");
       } else {
         apiPill.className = "status-pill warn";
-        apiPill.textContent = "eBay API: Awaiting Credentials";
+        apiPill.textContent = "Market Data: Standby";
         banner.className = "alert-banner warn";
-        banner.innerHTML = `<strong>Official eBay API Setup Needed for Live Searches:</strong> Set <code>EBAY_CLIENT_ID</code> and <code>EBAY_CLIENT_SECRET</code> in your <code>.env</code> file (free tier at <a href="https://developer.ebay.com/" target="_blank" rel="noopener">developer.ebay.com</a>). Title Builder (with competitor titles), Profit Calculator, Accounts, History &amp; Exports work immediately.`;
+        banner.textContent = "Live market data search is temporarily in standby. Title Builder, Profit Calculator, Saved Shortlist & Exports remain available.";
       }
 
       const chartItems = (d.module_activity || []).map((m) => ({
@@ -1007,72 +1020,13 @@
     }
   }
 
-  // ---- Settings & Account ----
+  // ---- Settings & Account (Tool Settings Only — Server Credentials Hidden) ----
   async function loadSettings() {
     try {
-      const [me, status, logs, notifCfg] = await Promise.all([
-        MarketLensAPI.get("/api/auth/me"),
-        MarketLensAPI.get("/api/account/api-status"),
-        MarketLensAPI.get("/api/account/api-logs"),
-        MarketLensAPI.get("/api/account/ebay-notification-config"),
-      ]);
+      const me = await MarketLensAPI.get("/api/auth/me");
       state.user = me;
       applyTheme(me.theme_preference);
       applyFeeSettingsToUI(me.fee_settings);
-
-      const e = status.ebay;
-      if ($("ebay-env")) $("ebay-env").value = e.environment || "production";
-      if ($("ebay-insights")) $("ebay-insights").checked = Boolean(e.marketplace_insights_enabled);
-
-      $("settings-api-status").innerHTML = `
-        <div class="breakdown-list">
-          <div class="breakdown-item"><span>Credentials Status</span><strong>${e.configured ? `Configured (${esc(e.client_id_preview)})` : "Not Configured (.env)"}</strong></div>
-          <div class="breakdown-item"><span>Environment</span><strong>${esc(e.environment)}</strong></div>
-          <div class="breakdown-item"><span>Browse &amp; Taxonomy APIs</span><strong>${e.browse_api_ready ? "Ready" : "Awaiting Keys"}</strong></div>
-          <div class="breakdown-item"><span>Marketplace Insights (30d Sold)</span><strong>${e.marketplace_insights_enabled ? "Enabled" : "Disabled (Requires Approval)"}</strong></div>
-        </div>
-        <ul class="plan-features" style="margin-top:10px;">${status.notes.map((n) => `<li>&bull; ${esc(n)}</li>`).join("")}</ul>
-      `;
-
-      const tbody = $("api-logs-body");
-      tbody.innerHTML = logs.logs.length
-        ? logs.logs.map((l) => `
-          <tr>
-            <td>${esc(l.api_name)}</td>
-            <td>${l.http_status ?? "ERR"}</td>
-            <td>${l.latency_ms}ms</td>
-            <td>${l.cache_hit ? "HIT" : "LIVE"}</td>
-            <td class="meta-text">${esc(l.created_at.slice(11, 19))}</td>
-          </tr>`).join("")
-        : `<tr><td colspan="5" class="meta-text">No external eBay API calls logged yet.</td></tr>`;
-
-      if ($("ebay-notif-badge")) {
-        const ok = Boolean(notifCfg && notifCfg.token_valid);
-        $("ebay-notif-badge").className = ok ? "badge ok" : "badge warn";
-        $("ebay-notif-badge").textContent = ok ? `Token Ready (${notifCfg.token_length} chars)` : "Token Not Set";
-      }
-      if ($("ebay-notif-endpoint") && notifCfg) {
-        $("ebay-notif-endpoint").value = notifCfg.notification_endpoint_override || "";
-      }
-      if ($("ebay-notif-status-box") && notifCfg) {
-        const originUrl = window.location.origin;
-        $("ebay-notif-status-box").innerHTML = `
-          <div><strong>Current Origin Endpoint:</strong> <code>${esc(originUrl + notifCfg.endpoint_path)}</code></div>
-          <div><strong>Token Status:</strong> ${notifCfg.token_valid ? `Configured (${esc(notifCfg.token_preview)})` : "Not configured — click Generate 48-Char Token"}</div>
-        `;
-      }
-      if ($("ebay-deletion-logs-body") && notifCfg) {
-        const dlogs = notifCfg.recent_deletion_logs || [];
-        $("ebay-deletion-logs-body").innerHTML = dlogs.length
-          ? dlogs.map((d) => `
-            <tr>
-              <td>${esc((d.notification_id || "").slice(0, 14))}</td>
-              <td>${esc(d.topic)}</td>
-              <td>${d.records_scrubbed}</td>
-              <td class="meta-text">${esc((d.processed_at || "").slice(0, 19).replace("T", " "))}</td>
-            </tr>`).join("")
-          : `<tr><td colspan="4" class="meta-text">No account deletion notifications received yet.</td></tr>`;
-      }
     } catch (err) {
       toast(err.message, "error");
     }
@@ -1144,26 +1098,18 @@
 
   // ---- Wire Events ----
   function initEvents() {
-    function activateAuthTab(mode) {
-      const isReg = mode === "register";
-      $("tab-login").classList.toggle("active", !isReg);
-      $("tab-register").classList.toggle("active", isReg);
-      $("login-form").classList.toggle("hidden", isReg);
-      $("register-form").classList.toggle("hidden", !isReg);
+    $("tab-login").addEventListener("click", () => openAuthModal("login"));
+    $("tab-register").addEventListener("click", () => openAuthModal("register"));
+    if ($("hero-btn-signin")) $("hero-btn-signin").addEventListener("click", () => openAuthModal("login"));
+    if ($("hero-btn-signup")) $("hero-btn-signup").addEventListener("click", () => openAuthModal("register"));
+    if ($("cta-btn-signin")) $("cta-btn-signin").addEventListener("click", () => openAuthModal("login"));
+    if ($("cta-btn-signup")) $("cta-btn-signup").addEventListener("click", () => openAuthModal("register"));
+    if ($("auth-modal-close")) {
+      $("auth-modal-close").addEventListener("click", () => $("auth-modal").classList.add("hidden"));
     }
-
-    $("tab-login").addEventListener("click", () => activateAuthTab("login"));
-    $("tab-register").addEventListener("click", () => activateAuthTab("register"));
-    if ($("hero-btn-signin")) {
-      $("hero-btn-signin").addEventListener("click", () => {
-        activateAuthTab("login");
-        $("login-email").focus();
-      });
-    }
-    if ($("hero-btn-signup")) {
-      $("hero-btn-signup").addEventListener("click", () => {
-        activateAuthTab("register");
-        $("reg-name").focus();
+    if ($("auth-modal")) {
+      $("auth-modal").addEventListener("click", (e) => {
+        if (e.target.id === "auth-modal") $("auth-modal").classList.add("hidden");
       });
     }
 
@@ -1388,99 +1334,16 @@
       }
     });
 
-    $("ebay-creds-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      try {
-        const res = await MarketLensAPI.post("/api/account/ebay-credentials", {
-          ebay_env: $("ebay-env").value,
-          ebay_client_id: $("ebay-client-id").value,
-          ebay_client_secret: $("ebay-client-secret").value,
-          enable_marketplace_insights: $("ebay-insights").checked,
-        });
-        $("ebay-client-secret").value = "";
-        toast(res.message);
-        await Promise.all([loadSettings(), loadDashboard()]);
-      } catch (err) {
-        toast(err.message, "error");
-      }
-    });
-
-    $("btn-ebay-test").addEventListener("click", async () => {
-      const box = $("settings-api-test-result");
-      box.className = "alert-banner";
-      box.textContent = "Testing live eBay OAuth & Browse API connection...";
-      box.classList.remove("hidden");
-      try {
-        const res = await MarketLensAPI.post("/api/account/ebay-test", {});
-        box.className = res.status === "connected" ? "alert-banner ok" : "alert-banner warn";
-        box.textContent = `${res.message} (Insights scope: ${res.marketplace_insights_status})`;
-      } catch (err) {
-        box.className = "alert-banner error";
-        box.textContent = err.message;
-      }
-    });
-
-    $("btn-verify-taxonomy").addEventListener("click", async () => {
-      const box = $("settings-api-test-result");
-      box.className = "alert-banner";
-      box.textContent = "Verifying EBAY_US Commerce Taxonomy category tree...";
-      box.classList.remove("hidden");
-      try {
-        const res = await MarketLensAPI.get("/api/research/verify-categories");
-        box.className = "alert-banner ok";
-        box.textContent = `Verified Tree ${res.category_tree_id} (v${res.category_tree_version || "?"}): ${res.verified_root.categoryName || "Kitchen, Dining & Bar"} — ${res.child_subcategories_count} direct subcategories.`;
-      } catch (err) {
-        box.className = "alert-banner error";
-        box.textContent = err.message;
-      }
-    });
-
-    $("btn-gen-notif-token").addEventListener("click", async () => {
-      try {
-        const res = await MarketLensAPI.post("/api/account/ebay-notification-token", {
-          generate_new: true,
-          token_length: 48,
-          notification_endpoint: $("ebay-notif-endpoint").value.trim(),
-        });
-        $("ebay-notif-token").value = res.verification_token;
-        toast(`Generated & saved ${res.token_length}-char verification token!`);
-        loadSettings();
-      } catch (err) {
-        toast(err.message, "error");
-      }
-    });
-
-    $("btn-copy-notif-token").addEventListener("click", async () => {
-      const val = $("ebay-notif-token").value.trim();
-      if (!val) return toast("Generate or enter a verification token first.", "error");
-      await navigator.clipboard.writeText(val);
-      toast("Verification token copied to clipboard!");
-    });
-
-    $("ebay-notif-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      try {
-        const res = await MarketLensAPI.post("/api/account/ebay-notification-token", {
-          verification_token: $("ebay-notif-token").value.trim(),
-          notification_endpoint: $("ebay-notif-endpoint").value.trim(),
-          generate_new: !$("ebay-notif-token").value.trim(),
-        });
-        $("ebay-notif-token").value = res.verification_token;
-        toast(res.message);
-        loadSettings();
-      } catch (err) {
-        toast(err.message, "error");
-      }
-    });
-
-    $("btn-db-backup").addEventListener("click", async () => {
-      try {
-        const res = await MarketLensAPI.post("/api/account/backup", {});
-        toast(`Backup created: ${res.backup_filename}`);
-      } catch (err) {
-        toast(err.message, "error");
-      }
-    });
+    if ($("btn-settings-reset-history")) {
+      $("btn-settings-reset-history").addEventListener("click", async () => {
+        try {
+          const res = await MarketLensAPI.del("/api/winning-products/history");
+          toast(`Cleared ${res.cleared_product_ids} previously seen product IDs.`);
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      });
+    }
 
     $("password-form").addEventListener("submit", async (e) => {
       e.preventDefault();

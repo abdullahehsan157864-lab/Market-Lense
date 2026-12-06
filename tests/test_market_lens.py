@@ -397,34 +397,37 @@ class TestMarketLensSuite(unittest.TestCase):
         r_missing = self.client.get("/api/ebay/notifications?challenge_code=abc123")
         self.assertEqual(r_missing.status_code, 503)
 
-        # Authenticated token generation endpoint (mock _upsert_env_file so repo .env stays untouched)
+        # Authenticated token generation endpoint (requires ENABLE_ADMIN_API_CONFIG=true; mock _upsert_env_file)
         headers = self._register_and_get_headers("notif_admin@marketlens.test", "Notif Admin")
-        with patch("backend.routers.account._upsert_env_file"):
+        with (
+            patch.dict(os.environ, {"ENABLE_ADMIN_API_CONFIG": "true"}),
+            patch("backend.routers.account._upsert_env_file"),
+        ):
             gen_r = self.client.post(
                 "/api/account/ebay-notification-token",
                 headers=headers,
                 json={"generate_new": True, "token_length": 48},
             )
-        self.assertEqual(gen_r.status_code, 200)
-        generated_tok = gen_r.json()["verification_token"]
-        self.assertEqual(len(generated_tok), 48)
+            self.assertEqual(gen_r.status_code, 200)
+            generated_tok = gen_r.json()["verification_token"]
+            self.assertEqual(len(generated_tok), 48)
 
-        # GET challenge verification over reverse proxy headers (Render HTTPS simulation)
-        challenge_code = "ebay_challenge_987654321"
-        expected_endpoint = "https://market-lens-app.onrender.com/api/ebay/notifications"
-        expected_hash = hashlib.sha256(
-            f"{challenge_code}{generated_tok}{expected_endpoint}".encode("utf-8")
-        ).hexdigest()
+            # GET challenge verification over reverse proxy headers (Render HTTPS simulation)
+            challenge_code = "ebay_challenge_987654321"
+            expected_endpoint = "https://market-lens-app.onrender.com/api/ebay/notifications"
+            expected_hash = hashlib.sha256(
+                f"{challenge_code}{generated_tok}{expected_endpoint}".encode("utf-8")
+            ).hexdigest()
 
-        r_ok = self.client.get(
-            f"/api/ebay/notifications?challenge_code={challenge_code}",
-            headers={
-                "X-Forwarded-Proto": "https",
-                "X-Forwarded-Host": "market-lens-app.onrender.com",
-            },
-        )
-        self.assertEqual(r_ok.status_code, 200)
-        self.assertEqual(r_ok.json(), {"challengeResponse": expected_hash})
+            r_ok = self.client.get(
+                f"/api/ebay/notifications?challenge_code={challenge_code}",
+                headers={
+                    "X-Forwarded-Proto": "https",
+                    "X-Forwarded-Host": "market-lens-app.onrender.com",
+                },
+            )
+            self.assertEqual(r_ok.status_code, 200)
+            self.assertEqual(r_ok.json(), {"challengeResponse": expected_hash})
 
     # 12. eBay Marketplace Account Deletion: POST ECDSA Signature Verification & Data Scrubbing
     def test_12_ebay_notification_post_signature_and_data_deletion(self) -> None:
@@ -584,8 +587,9 @@ class TestMarketLensSuite(unittest.TestCase):
         self.assertIsNone(sess_res[0]["seller_username"])
         self.assertEqual(sess_res[1]["seller_username"], other_seller)
 
-        # Verify anonymized deletion audit log is visible in Settings
-        logs_res = self.client.get("/api/account/ebay-deletion-logs", headers=headers).json()["logs"]
+        # Verify anonymized deletion audit log is visible when admin config flag is unlocked
+        with patch.dict(os.environ, {"ENABLE_ADMIN_API_CONFIG": "true"}):
+            logs_res = self.client.get("/api/account/ebay-deletion-logs", headers=headers).json()["logs"]
         self.assertTrue(any(l["notification_id"] == "notif-ebay-del-001" for l in logs_res))
 
     # 13. Multi-Category Tree, Private Label Exclusion, Strict 30d & Saved Exclusion
@@ -818,6 +822,48 @@ class TestMarketLensSuite(unittest.TestCase):
         self.assertEqual(body["windows"]["30"]["verified_revenue_usd"], 800.0)
         self.assertEqual(body["windows"]["90"]["verified_sold_items"], 25)
         self.assertEqual(body["windows"]["90"]["verified_revenue_usd"], 850.0)
+
+    # 15. Public Security: Settings Hide/Lock eBay Credentials & Dedicated Landing Page
+    def test_15_public_settings_hide_and_lock_ebay_credentials(self) -> None:
+        headers = self._register_and_get_headers("public_user@marketlens.test", "Public SaaS User")
+
+        # Public users must receive 403 on all server credential/token/log/backup endpoints
+        self.assertEqual(self.client.get("/api/account/ebay-notification-config", headers=headers).status_code, 403)
+        self.assertEqual(self.client.get("/api/account/ebay-deletion-logs", headers=headers).status_code, 403)
+        self.assertEqual(self.client.get("/api/account/api-logs", headers=headers).status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                "/api/account/ebay-credentials",
+                headers=headers,
+                json={"ebay_env": "production", "ebay_client_id": "x", "ebay_client_secret": "y"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/account/ebay-notification-token",
+                headers=headers,
+                json={"generate_new": True},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(self.client.post("/api/account/backup", headers=headers, json={}).status_code, 403)
+
+        # Public status & dashboard must never leak client_id_preview
+        status_json = self.client.get("/api/account/api-status", headers=headers).json()
+        self.assertNotIn("client_id_preview", status_json["ebay"])
+        dash_json = self.client.get("/api/account/dashboard", headers=headers).json()
+        self.assertNotIn("client_id_preview", dash_json["api_status"])
+
+        # Frontend HTML serves new SVG logo, landing page CTA, and no eBay credential inputs
+        html = self.client.get("/").text
+        self.assertIn("/static/assets/logo.svg", html)
+        self.assertIn("Create Free Account", html)
+        self.assertNotIn("ebay-client-id", html)
+        self.assertNotIn("ebay-notif-token", html)
+        svg = self.client.get("/static/assets/logo.svg")
+        self.assertEqual(svg.status_code, 200)
+        self.assertIn("<svg", svg.text)
 
 
 if __name__ == "__main__":

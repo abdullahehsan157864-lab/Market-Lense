@@ -3,103 +3,167 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Market Lens — eBay USA Home &amp; Kitchen Analytics</title>
+  <title>Market Lens — Commercial eBay USA Seller Analytics</title>
+  <link rel="icon" type="image/svg+xml" href="/static/assets/logo.svg" />
   <link rel="stylesheet" href="/static/css/styles.css" />
 </head>
 <body>
   <!-- Toast Notifications -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <!-- Public Landing & Auth Gate -->
+  <!-- Public SaaS Front Page (Shown before Sign In) -->
   <div id="auth-overlay" class="auth-overlay hidden">
     <header class="landing-nav">
       <div class="landing-nav-brand">
-        <div class="brand-logo sm">ML</div>
+        <img src="/static/assets/logo.svg" alt="Market Lens" width="38" height="38" style="border-radius:10px;" />
         <div>
           <strong>Market Lens</strong>
-          <span>Commercial eBay USA Product &amp; Competitor Intelligence</span>
+          <span>eBay USA Product &amp; Competitor Intelligence</span>
         </div>
       </div>
+      <nav class="landing-nav-links" aria-label="Landing Navigation">
+        <a href="#landing-features-sec">Features</a>
+        <a href="#landing-workflow-sec">How It Works</a>
+      </nav>
       <div class="landing-nav-actions">
         <button id="hero-btn-signin" class="btn btn-ghost btn-sm" type="button">Sign In</button>
         <button id="hero-btn-signup" class="btn btn-primary btn-sm" type="button">Create Account</button>
       </div>
     </header>
 
-    <main class="landing-main">
-      <div class="landing-hero">
-        <span class="badge info">Official eBay USA REST APIs &bull; Multi-Category SaaS</span>
-        <h2>Find 30-Day Winning Products &amp; Analyze Competitor eBay Stores</h2>
+    <main class="landing-container">
+      <section class="landing-hero-center">
+        <span class="badge info">eBay USA Seller Analytics &bull; All Categories Supported</span>
+        <h2>Find 30-Day Winning Products &amp; Spy on Top Competitor Stores</h2>
         <p class="lead">
-          Market Lens connects directly to eBay Browse, <code>getItem</code>, Taxonomy, and Marketplace Insights APIs across all eBay USA categories &mdash; with zero fabricated sales metrics.
+          Research profitable eBay USA products across any Category &amp; Subcategory, track competitor store listings and 7/15/30/90-day velocity, filter out Private Label brands, and calculate real 2026 net profit in seconds.
         </p>
-        <div class="landing-features">
+        <div class="landing-cta-row">
+          <button id="cta-btn-signup" class="btn btn-primary btn-lg" type="button">Create Free Account</button>
+          <button id="cta-btn-signin" class="btn btn-secondary btn-lg" type="button">Sign In to Workspace</button>
+        </div>
+        <div class="landing-stats-strip">
+          <div class="landing-stat-box"><strong>12+ Verticals</strong><span>Category &rarr; Subcategory</span></div>
+          <div class="landing-stat-box"><strong>7 / 15 / 30 / 90d</strong><span>Competitor Velocity</span></div>
+          <div class="landing-stat-box"><strong>&ge; 15 Sales (30d)</strong><span>Winning Filter</span></div>
+          <div class="landing-stat-box"><strong>Zero Repeats</strong><span>Auto-Excludes Saved</span></div>
+        </div>
+      </section>
+
+      <section id="landing-features-sec">
+        <div class="landing-section-head">
+          <h3>Everything Built Into One Workspace</h3>
+          <p>Designed for eBay USA product researchers, wholesale sellers, and online arbitrage stores</p>
+        </div>
+        <div class="landing-features-grid">
           <div class="landing-feature-card">
-            <h4>&#127978; Competitor Research</h4>
-            <p>Enter any seller username or store link to inspect active listings, 7/15/30/90-day velocity, and top-selling items ranked first.</p>
+            <h4>&#127978; Competitor Store Research</h4>
+            <p>Enter any seller username or eBay store URL to inspect active inventory, 7d/15d/30d/90d performance, lifetime sold counts, and top-selling items sorted first.</p>
           </div>
           <div class="landing-feature-card">
-            <h4>&#9733; 100 Winning Products</h4>
-            <p>Pick Category &rarr; Subcategory, filter for &ge;15 sales in the last 30 days, exclude Private Label brands, and never repeat saved items.</p>
+            <h4>&#9733; 100 Winning Products Engine</h4>
+            <p>Select Category &rarr; Subcategory, enforce &ge;15 sales in the last 30 days, auto-exclude Private Label listings, and discover fresh unseen items every run.</p>
           </div>
           <div class="landing-feature-card">
-            <h4>&#9998; SEO Title Builder</h4>
-            <p>Remove spam words and craft high-signal eBay titles within the 80-character limit from real marketplace keyword data.</p>
+            <h4>&#128269; Multi-Category Product Research</h4>
+            <p>Search any eBay USA category with live pricing, competition metrics, seller feedback, and instant CSV / Excel export.</p>
           </div>
           <div class="landing-feature-card">
-            <h4>&#36; 2026 Profit Calculator</h4>
-            <p>Calculate exact tiered eBay Final Value Fees, per-order fees, promoted ads, net profit margin, ROI, and break-even price.</p>
+            <h4>&#9998; 80-Char SEO Title Builder</h4>
+            <p>Strip spam words and build clean, keyword-rich eBay product titles backed by live marketplace listings.</p>
+          </div>
+          <div class="landing-feature-card">
+            <h4>&#36; 2026 eBay Profit Calculator</h4>
+            <p>Compute tiered Final Value Fees, per-order fees, promoted ad rates, store discounts, net margin, ROI, and break-even selling price.</p>
+          </div>
+          <div class="landing-feature-card">
+            <h4>&#128274; Private Saved Shortlist &amp; History</h4>
+            <p>Every saved item and research session stays isolated to your account and automatically stays out of future Winning runs.</p>
           </div>
         </div>
-      </div>
+      </section>
 
-      <div class="auth-card">
-        <div class="auth-brand">
-          <div class="brand-logo">ML</div>
-          <div>
-            <h1>Market Lens</h1>
-            <p>Sign in or create your workspace to open the Dashboard</p>
+      <section id="landing-workflow-sec">
+        <div class="landing-section-head">
+          <h3>How It Works in 3 Steps</h3>
+          <p>Go from account setup to profitable product shortlists in under two minutes</p>
+        </div>
+        <div class="landing-steps-grid">
+          <div class="landing-step-card">
+            <div class="step-num">1</div>
+            <h4>Create Your Account</h4>
+            <p class="meta-text">Click Create Account above to launch your personal research workspace and dashboard.</p>
+          </div>
+          <div class="landing-step-card">
+            <div class="step-num">2</div>
+            <h4>Pick Category or Seller Store</h4>
+            <p class="meta-text">Choose a Category &amp; Subcategory for Winning Products or scan any competitor seller&apos;s username.</p>
+          </div>
+          <div class="landing-step-card">
+            <div class="step-num">3</div>
+            <h4>Validate Profit &amp; Export</h4>
+            <p class="meta-text">Exclude Private Label listings, run the 2026 Profit Calculator, and export clean CSV or Excel reports.</p>
           </div>
         </div>
-
-        <div class="auth-tabs">
-          <button id="tab-login" class="auth-tab active" type="button">Sign In</button>
-          <button id="tab-register" class="auth-tab" type="button">Create Account</button>
-        </div>
-
-        <form id="login-form" class="auth-form">
-          <div class="form-group">
-            <label for="login-email">Email Address</label>
-            <input id="login-email" type="email" required placeholder="you@company.com" autocomplete="email" />
-          </div>
-          <div class="form-group">
-            <label for="login-password">Password</label>
-            <input id="login-password" type="password" required placeholder="••••••••" autocomplete="current-password" />
-          </div>
-          <button type="submit" class="btn btn-primary btn-full">Sign In to Dashboard</button>
-        </form>
-
-        <form id="register-form" class="auth-form hidden">
-          <div class="form-group">
-            <label for="reg-name">Full Name</label>
-            <input id="reg-name" type="text" required placeholder="Alex Morgan" autocomplete="name" />
-          </div>
-          <div class="form-group">
-            <label for="reg-email">Work Email</label>
-            <input id="reg-email" type="email" required placeholder="you@company.com" autocomplete="email" />
-          </div>
-          <div class="form-group">
-            <label for="reg-password">Password (min 8 chars)</label>
-            <input id="reg-password" type="password" required minlength="8" placeholder="Create a strong password" autocomplete="new-password" />
-          </div>
-          <button type="submit" class="btn btn-primary btn-full">Create Account &amp; Open Dashboard</button>
-        </form>
-
-        <div class="auth-footer-note">
-          Strict data integrity: Market Lens connects only to official eBay APIs and never fabricates sales metrics.
-        </div>
-      </div>
+      </section>
     </main>
+
+    <footer class="landing-footer">
+      Market Lens &bull; Commercial eBay USA Analytics &bull; Strict Data Integrity
+    </footer>
+  </div>
+
+  <!-- Sign In / Create Account Modal (Opened from Front Page buttons) -->
+  <div id="auth-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="auth-card">
+      <div class="modal-header" style="margin-bottom:16px;">
+        <div class="auth-brand" style="margin-bottom:0;">
+          <img src="/static/assets/logo.svg" alt="Market Lens" width="42" height="42" style="border-radius:11px;" />
+          <div>
+            <h1 style="font-size:1.25rem;">Market Lens</h1>
+            <p>Access your workspace dashboard</p>
+          </div>
+        </div>
+        <button id="auth-modal-close" class="btn btn-ghost btn-sm" type="button">&times;</button>
+      </div>
+
+      <div class="auth-tabs">
+        <button id="tab-login" class="auth-tab active" type="button">Sign In</button>
+        <button id="tab-register" class="auth-tab" type="button">Create Account</button>
+      </div>
+
+      <form id="login-form" class="auth-form">
+        <div class="form-group">
+          <label for="login-email">Email Address</label>
+          <input id="login-email" type="email" required placeholder="you@company.com" autocomplete="email" />
+        </div>
+        <div class="form-group">
+          <label for="login-password">Password</label>
+          <input id="login-password" type="password" required placeholder="••••••••" autocomplete="current-password" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-full">Sign In to Dashboard</button>
+      </form>
+
+      <form id="register-form" class="auth-form hidden">
+        <div class="form-group">
+          <label for="reg-name">Full Name</label>
+          <input id="reg-name" type="text" required placeholder="Alex Morgan" autocomplete="name" />
+        </div>
+        <div class="form-group">
+          <label for="reg-email">Work Email</label>
+          <input id="reg-email" type="email" required placeholder="you@company.com" autocomplete="email" />
+        </div>
+        <div class="form-group">
+          <label for="reg-password">Password (min 8 chars)</label>
+          <input id="reg-password" type="password" required minlength="8" placeholder="Create a strong password" autocomplete="new-password" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-full">Create Account &amp; Open Dashboard</button>
+      </form>
+
+      <div class="auth-footer-note">
+        Market Lens connects only to verified marketplace data sources and never fabricates sales metrics.
+      </div>
+    </div>
   </div>
 
   <!-- Main SaaS Shell -->
@@ -107,7 +171,7 @@
     <!-- Sidebar -->
     <aside class="sidebar">
       <div class="sidebar-header">
-        <div class="brand-logo sm">ML</div>
+        <img src="/static/assets/logo.svg" alt="Market Lens" width="38" height="38" style="border-radius:10px;flex-shrink:0;" />
         <div>
           <div class="brand-title">Market Lens</div>
           <div class="brand-sub">eBay USA &bull; All Categories</div>
@@ -721,7 +785,7 @@
           </div>
         </section>
 
-        <!-- 8. SETTINGS -->
+        <!-- 8. SETTINGS (Tool Preferences Only — Server API Credentials Locked) -->
         <section id="sec-settings" class="module-section">
           <div class="grid-2">
             <div class="card">
@@ -751,113 +815,26 @@
                 </div>
                 <button type="submit" class="btn btn-primary">Save Settings</button>
               </form>
-              <div class="divider-line"></div>
-              <h4>Database Backup &amp; Recovery</h4>
-              <p class="meta-text">Create an instant snapshot of your SQLite database in <code>data/backups/</code>.</p>
-              <button id="btn-db-backup" class="btn btn-secondary btn-sm" type="button">Create Database Backup</button>
             </div>
 
             <div class="card">
               <div class="card-header">
-                <h3>Official eBay API Integration Status</h3>
-                <div class="btn-row">
-                  <button id="btn-ebay-test" class="btn btn-secondary btn-sm" type="button">Test Connection</button>
-                  <button id="btn-verify-taxonomy" class="btn btn-ghost btn-sm" type="button">Verify Category Tree</button>
-                </div>
+                <h3>Research &amp; Tool Workspace Options</h3>
+                <span class="badge ok">EBAY_US Active</span>
               </div>
-              <div id="settings-api-status"></div>
-              <div id="settings-api-test-result" class="alert-banner hidden" style="margin-top:12px;"></div>
-              <div class="divider-line"></div>
-              <h4>Configure eBay Developer Credentials (.env)</h4>
-              <p class="meta-text" style="margin-bottom:10px;">Enter your free eBay Developer App ID &amp; Cert ID from <a href="https://developer.ebay.com/" target="_blank" rel="noopener">developer.ebay.com</a> to enable live eBay USA Home &amp; Kitchen queries.</p>
-              <form id="ebay-creds-form">
-                <div class="calc-grid">
-                  <div class="form-group">
-                    <label for="ebay-env">eBay Environment</label>
-                    <select id="ebay-env">
-                      <option value="production">Production (Live eBay USA)</option>
-                      <option value="sandbox">Sandbox (Testing)</option>
-                    </select>
-                  </div>
-                  <div class="form-group" style="justify-content:flex-end;">
-                    <label class="checkbox-label">
-                      <input id="ebay-insights" type="checkbox" /> Marketplace Insights Approved (30d Sold)
-                    </label>
-                  </div>
-                  <div class="form-group">
-                    <label for="ebay-client-id">eBay Client ID (App ID)</label>
-                    <input id="ebay-client-id" type="text" placeholder="YourAppId-..." autocomplete="off" />
-                  </div>
-                  <div class="form-group">
-                    <label for="ebay-client-secret">eBay Client Secret (Cert ID)</label>
-                    <input id="ebay-client-secret" type="password" placeholder="PRD-..." autocomplete="off" />
-                  </div>
-                </div>
-                <button type="submit" class="btn btn-primary btn-sm" style="margin-top:12px;">Save eBay Credentials</button>
-              </form>
-              <div class="divider-line"></div>
-              <h4>Recent API Usage Telemetry</h4>
-              <div class="table-wrap compact-table">
-                <table class="data-table">
-                  <thead>
-                    <tr>
-                      <th>API</th>
-                      <th>Status</th>
-                      <th>Latency</th>
-                      <th>Cache</th>
-                      <th>Time</th>
-                    </tr>
-                  </thead>
-                  <tbody id="api-logs-body"></tbody>
-                </table>
+              <div class="breakdown-list" style="margin-bottom:16px;">
+                <div class="breakdown-item"><span>Target Marketplace</span><strong>eBay United States (USD)</strong></div>
+                <div class="breakdown-item"><span>Category Coverage</span><strong>All Categories &amp; Subcategories</strong></div>
+                <div class="breakdown-item"><span>Winning Sales Benchmark</span><strong>&ge; 15 Verified Sales (Last 30 Days)</strong></div>
+                <div class="breakdown-item"><span>Private Label Protection</span><strong>Enabled by Default</strong></div>
+                <div class="breakdown-item"><span>Duplicate &amp; Saved Exclusion</span><strong>Always Active Across Runs</strong></div>
               </div>
-            </div>
-          </div>
-
-          <div class="card">
-            <div class="card-header">
-              <h3>eBay Marketplace Account Deletion Notification (Compliance)</h3>
-              <span id="ebay-notif-badge" class="badge warn">Checking...</span>
-            </div>
-            <p class="meta-text" style="margin-bottom:12px;">
-              Register your deployed public HTTPS endpoint path <code>/api/ebay/notifications</code> and a 32–80 character Verification Token in the eBay Developer Portal. Market Lens handles GET SHA-256 challenges and verifies POST <code>X-EBAY-SIGNATURE</code> ECDSA webhooks before scrubbing seller data.
-            </p>
-            <div class="grid-2">
-              <div>
-                <form id="ebay-notif-form">
-                  <div class="form-group">
-                    <label for="ebay-notif-token">Verification Token (32–80 chars: A-Z, a-z, 0-9, _, -)</label>
-                    <div class="btn-row">
-                      <input id="ebay-notif-token" type="text" minlength="32" maxlength="80" style="flex:1;" placeholder="Click Generate Token or paste 32-80 char token" autocomplete="off" />
-                      <button id="btn-gen-notif-token" class="btn btn-secondary btn-sm" type="button">Generate 48-Char Token</button>
-                      <button id="btn-copy-notif-token" class="btn btn-ghost btn-sm" type="button">Copy</button>
-                    </div>
-                  </div>
-                  <div class="form-group">
-                    <label for="ebay-notif-endpoint">Public HTTPS Endpoint Override (Optional — auto-detected on Render)</label>
-                    <input id="ebay-notif-endpoint" type="url" placeholder="https://your-service.onrender.com/api/ebay/notifications" />
-                  </div>
-                  <div class="btn-row">
-                    <button type="submit" class="btn btn-primary btn-sm">Save Notification Settings</button>
-                  </div>
-                </form>
-                <div id="ebay-notif-status-box" class="meta-text" style="margin-top:10px;"></div>
-              </div>
-              <div>
-                <h4>Anonymized Account Deletion Audit Log</h4>
-                <div class="table-wrap compact-table" style="margin-top:8px;">
-                  <table class="data-table">
-                    <thead>
-                      <tr>
-                        <th>Notification ID</th>
-                        <th>Topic</th>
-                        <th>Scrubbed</th>
-                        <th>Processed (UTC)</th>
-                      </tr>
-                    </thead>
-                    <tbody id="ebay-deletion-logs-body"></tbody>
-                  </table>
-                </div>
+              <p class="meta-text" style="margin-bottom:12px;">
+                Clear your personal Winning Products seen-history cache if you ever want previously displayed products to appear in future searches again.
+              </p>
+              <div class="btn-row">
+                <button id="btn-settings-reset-history" class="btn btn-secondary btn-sm" type="button">Reset Winning Seen History</button>
+                <button class="btn btn-ghost btn-sm" type="button" data-jump="account">Manage Plan &amp; Password</button>
               </div>
             </div>
           </div>

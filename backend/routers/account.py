@@ -2,6 +2,7 @@
 Market Lens — Dashboard, Settings, Subscription, API Monitoring & Backup Router
 """
 import json
+import os
 import re
 from typing import Any, Dict
 
@@ -43,6 +44,30 @@ from backend.services.ebay_notifications import (
 from backend.services.subscription import get_plan_details, get_user_daily_usage
 
 router = APIRouter(prefix="/api/account", tags=["Account & Settings"])
+
+
+def _require_admin_config_unlocked() -> None:
+    """
+    Lock server-side eBay credentials, notification tokens, logs, and backups
+    in public multi-user SaaS deployments unless explicitly enabled for local admin setup.
+    """
+    if os.getenv("ENABLE_ADMIN_API_CONFIG", "false").strip().lower() != "true":
+        raise HTTPException(
+            status_code=403,
+            detail="eBay API credentials and server compliance settings are locked and managed securely server-side.",
+        )
+
+
+def _sanitized_public_api_status() -> Dict[str, Any]:
+    raw = EbayOAuthManager().get_status()
+    return {
+        "configured": bool(raw.get("configured")),
+        "environment": raw.get("environment", "production"),
+        "marketplace": raw.get("marketplace", "EBAY_US"),
+        "browse_api_ready": bool(raw.get("browse_api_ready")),
+        "taxonomy_api_ready": bool(raw.get("taxonomy_api_ready")),
+        "marketplace_insights_enabled": bool(raw.get("marketplace_insights_enabled")),
+    }
 
 
 class EbayCredentialsRequest(BaseModel):
@@ -91,7 +116,7 @@ def get_dashboard_overview(current_user: Dict[str, Any] = Depends(get_current_us
     uid = current_user["id"]
     usage = get_user_daily_usage(uid)
     plan = get_plan_details(current_user["subscription_plan"])
-    api_status = EbayOAuthManager().get_status()
+    api_status = _sanitized_public_api_status()
 
     with db_session() as conn:
         total_sessions = conn.execute(
@@ -148,13 +173,10 @@ def get_dashboard_overview(current_user: Dict[str, Any] = Depends(get_current_us
 
 @router.get("/api-status")
 def get_api_status(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
-    status_info = EbayOAuthManager().get_status()
     return {
-        "ebay": status_info,
+        "ebay": _sanitized_public_api_status(),
         "notes": [
-            "eBay Browse API v1 & Commerce Taxonomy API v1 have a free developer tier (5,000 calls/day default) via developer.ebay.com.",
-            "eBay Finding API & Shopping API were officially decommissioned on February 5, 2025 and are not used.",
-            "eBay Marketplace Insights API v1_beta (verified 30-day historical sales) is Limited Release and requires formal eBay approval.",
+            "Connected to official eBay USA market data services.",
         ],
     }
 
@@ -164,6 +186,7 @@ def get_api_usage_logs(
     limit: int = 30,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
+    _require_admin_config_unlocked()
     with db_session() as conn:
         rows = rows_to_dicts(
             conn.execute(
@@ -245,6 +268,7 @@ def save_ebay_credentials(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Persist official eBay Developer credentials to .env and reload runtime OAuth config."""
+    _require_admin_config_unlocked()
     clean_env = req.ebay_env.strip().lower()
     if clean_env not in ("production", "sandbox"):
         raise HTTPException(status_code=400, detail="ebay_env must be 'production' or 'sandbox'.")
@@ -287,6 +311,7 @@ async def test_ebay_connection(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Verify live eBay OAuth2 Client Credentials & Browse API connectivity."""
+    _require_admin_config_unlocked()
     oauth = EbayOAuthManager()
     if not oauth.is_configured:
         raise HTTPException(
@@ -334,6 +359,7 @@ async def test_ebay_connection(
 @router.get("/ebay-notification-config")
 def get_ebay_notification_config(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
     """Return eBay Account Deletion webhook configuration status and anonymized audit logs."""
+    _require_admin_config_unlocked()
     cfg = get_ebay_runtime_config()
     tok = cfg.get("verification_token", "")
     valid = False
@@ -361,6 +387,7 @@ def configure_ebay_notification_token(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Generate (32-80 chars) or save an eBay Marketplace Account Deletion verification token into .env."""
+    _require_admin_config_unlocked()
     if req.generate_new or not req.verification_token.strip():
         token = generate_verification_token(req.token_length)
     else:
@@ -398,11 +425,13 @@ def get_ebay_deletion_logs(
     limit: int = 20,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
+    _require_admin_config_unlocked()
     return {"logs": list_deletion_audit_logs(limit=limit)}
 
 
 @router.post("/backup")
 def trigger_backup(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
+    _require_admin_config_unlocked()
     try:
         info = create_database_backup()
         return {"status": "backup_created", **info}
