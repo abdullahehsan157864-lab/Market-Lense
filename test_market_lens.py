@@ -1,0 +1,593 @@
+"""
+Market Lens — Comprehensive Automated QA & Security Test Suite
+Tests:
+1. Authentication, Password Hashing (scrypt), JWT Revocation, and Multi-User Data Isolation
+2. Strict Home & Kitchen Category Enforcement (rejects Automotive, Pets, Electronics, Clothing, etc.)
+3. Profit Calculator Exact Math (2026 tiered FVF, $0.30/$0.40 per-order fee, store discount, ads, break-even)
+4. Title Builder SEO Optimization (80-char limit, spam removal, keyword extraction)
+5. 100 Winning Products Deduplication, History Exclusion, Verified Sales Honesty, and <100 Handling
+6. CSV & Excel (.xlsx) Export Integrity
+7. Live FastAPI HTTP Endpoints & Frontend Serving
+"""
+import asyncio
+import io
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+# Point DB to isolated temp file before importing app modules
+TMP_DIR = tempfile.mkdtemp(prefix="market_lens_test_")
+os.environ["MARKET_LENS_DATA_DIR"] = TMP_DIR
+os.environ["SQLITE_DB_PATH"] = str(Path(TMP_DIR) / "test_market_lens.db")
+os.environ["JWT_SECRET_KEY"] = "test_secret_key_for_unit_tests_only_64_bytes_abcdef0123456789"
+os.environ["EBAY_CLIENT_ID"] = ""
+os.environ["EBAY_CLIENT_SECRET"] = ""
+os.environ["EBAY_VERIFICATION_TOKEN"] = ""
+os.environ["EBAY_NOTIFICATION_ENDPOINT"] = ""
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+
+from backend.database import init_db
+from backend.main import app
+from backend.services.analytics_engine import enrich_product_list
+from backend.services.ebay_client import is_home_and_kitchen_item
+from backend.services.exporter import generate_csv_bytes, generate_xlsx_bytes
+from backend.services.profit_calculator import calculate_ebay_profit
+from backend.services.title_builder import analyze_and_build_titles
+from backend.services.winning_products import deduplicate_and_filter_products
+
+
+class TestMarketLensSuite(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        init_db()
+        cls.client = TestClient(app)
+
+    def _register_and_get_headers(self, email: str, name: str, password: str = "StrongPass123!") -> dict:
+        resp = self.client.post(
+            "/api/auth/register",
+            json={"email": email, "full_name": name, "password": password},
+        )
+        self.assertEqual(resp.status_code, 201, resp.text)
+        token = resp.json()["access_token"]
+        return {"Authorization": f"Bearer {token}"}
+
+    # 1. Health & Frontend Serving
+    def test_01_health_and_frontend_served(self) -> None:
+        r = self.client.get("/api/health")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["marketplace"], "EBAY_US")
+        self.assertEqual(r.json()["category_scope"], "Home & Kitchen")
+
+        html = self.client.get("/")
+        self.assertEqual(html.status_code, 200)
+        self.assertIn("Market Lens", html.text)
+        self.assertIn("100 Winning Products", html.text)
+
+    # 2. Auth, Logout Revocation & Strict Multi-User Data Isolation
+    def test_02_auth_and_user_data_isolation(self) -> None:
+        headers_a = self._register_and_get_headers("alice@marketlens.test", "Alice Seller")
+        headers_b = self._register_and_get_headers("bob@marketlens.test", "Bob Seller")
+
+        # Alice saves a product and runs a Title Builder session
+        sample_prod = {
+            "ebay_item_id": "v1|1234567890|0",
+            "title": "Stainless Steel Garlic Press Rocker Kitchen Tool",
+            "price_usd": 19.99,
+            "item_web_url": "https://www.ebay.com/itm/1234567890",
+            "category_id": "20635",
+            "category_name": "Kitchen Tools & Gadgets",
+        }
+        save_resp = self.client.post(
+            "/api/research/saved",
+            headers=headers_a,
+            json={"ebay_item_id": sample_prod["ebay_item_id"], "notes": "High margin", "product_snapshot": sample_prod},
+        )
+        self.assertEqual(save_resp.status_code, 201)
+
+        tb_resp = self.client.post(
+            "/api/title-builder/analyze",
+            headers=headers_a,
+            json={
+                "seed_input": "WOW HOT Stainless Steel Garlic Press FREE SHIPPING",
+                "reference_titles": [
+                    "Stainless Steel Garlic Press Rocker Crusher Mincer Kitchen Tool",
+                    "Heavy Duty Stainless Steel Garlic Press Mincer Easy Clean Dishwasher Safe",
+                ],
+                "use_live_ebay_data": False,
+            },
+        )
+        self.assertEqual(tb_resp.status_code, 200)
+
+        # Verify Alice sees her saved product & history
+        alice_saved = self.client.get("/api/research/saved", headers=headers_a).json()["saved_products"]
+        self.assertEqual(len(alice_saved), 1)
+        alice_hist = self.client.get("/api/research/history", headers=headers_a).json()["history"]
+        self.assertEqual(len(alice_hist), 1)
+        alice_session_id = alice_hist[0]["id"]
+
+        # Verify Bob CANNOT see Alice's saved products or research session
+        bob_saved = self.client.get("/api/research/saved", headers=headers_b).json()["saved_products"]
+        self.assertEqual(len(bob_saved), 0)
+        bob_hist = self.client.get("/api/research/history", headers=headers_b).json()["history"]
+        self.assertEqual(len(bob_hist), 0)
+        bob_peek = self.client.get(f"/api/research/history/{alice_session_id}", headers=headers_b)
+        self.assertEqual(bob_peek.status_code, 404)
+
+        # Logout revokes token immediately
+        logout_resp = self.client.post("/api/auth/logout", headers=headers_a)
+        self.assertEqual(logout_resp.status_code, 200)
+        after_logout = self.client.get("/api/auth/me", headers=headers_a)
+        self.assertEqual(after_logout.status_code, 401)
+
+    # 3. Strict Home & Kitchen Category Enforcement
+    def test_03_strict_home_kitchen_category_filter(self) -> None:
+        kitchen_item = {
+            "categories": [{"categoryId": "20625", "categoryName": "Kitchen, Dining & Bar"}],
+            "leafCategoryIds": ["20628"],
+        }
+        automotive_item = {
+            "categories": [{"categoryId": "6000", "categoryName": "eBay Motors > Automotive Parts"}],
+            "leafCategoryIds": ["33560"],
+        }
+        pet_item = {
+            "categories": [{"categoryId": "1281", "categoryName": "Pet Supplies > Dog Supplies"}],
+            "leafCategoryIds": ["20742"],
+        }
+        electronics_item = {
+            "categories": [{"categoryId": "293", "categoryName": "Consumer Electronics > Headphones"}],
+            "leafCategoryIds": ["112529"],
+        }
+        self.assertTrue(is_home_and_kitchen_item(kitchen_item))
+        self.assertFalse(is_home_and_kitchen_item(automotive_item))
+        self.assertFalse(is_home_and_kitchen_item(pet_item))
+        self.assertFalse(is_home_and_kitchen_item(electronics_item))
+
+    # 4. Profit Calculator Mathematical Accuracy
+    def test_04_profit_calculator_accuracy(self) -> None:
+        # $50 sale, $20 supplier, $5 shipping, 13.6% FVF, $0.40 per-order fee, 0% tax/ads
+        res = calculate_ebay_profit(
+            selling_price=50.0,
+            supplier_cost=20.0,
+            shipping_cost=5.0,
+            ebay_fvf_percent=13.6,
+            advertising_percent=0.0,
+            buyer_sales_tax_percent=0.0,
+        )
+        self.assertEqual(res["total_product_cost"], 25.00)
+        self.assertEqual(res["ebay_final_value_fee"], 6.80)  # 50 * 0.136
+        self.assertEqual(res["ebay_per_order_fee"], 0.40)    # > $10
+        self.assertEqual(res["total_selling_expenses"], 7.20)
+        self.assertEqual(res["estimated_net_profit"], 17.80) # 50 - 25 - 7.20
+        self.assertEqual(res["profit_margin_percent"], 35.6) # 17.80 / 50 * 100
+        self.assertEqual(res["roi_percent"], 71.2)           # 17.80 / 25 * 100
+
+        # Verify break-even selling price produces ~$0.00 net profit
+        be = res["breakeven_selling_price"]
+        be_check = calculate_ebay_profit(
+            selling_price=be,
+            supplier_cost=20.0,
+            shipping_cost=5.0,
+            ebay_fvf_percent=13.6,
+            per_order_fee=0.40,
+        )
+        self.assertAlmostEqual(be_check["estimated_net_profit"], 0.0, delta=0.02)
+
+        # Verify <= $10 order uses $0.30 per-order fee
+        small_res = calculate_ebay_profit(selling_price=9.50, supplier_cost=3.00)
+        self.assertEqual(small_res["ebay_per_order_fee"], 0.30)
+
+        # Verify Store discount rate (12.7%) via HTTP endpoint
+        http_res = self.client.post(
+            "/api/profit/calculate",
+            json={
+                "selling_price": 100.0,
+                "supplier_cost": 40.0,
+                "shipping_cost": 8.0,
+                "ebay_fvf_percent": 13.6,
+                "store_subscriber": True,
+            },
+        )
+        self.assertEqual(http_res.status_code, 200)
+        self.assertEqual(http_res.json()["ebay_final_value_fee"], 12.70)
+
+    # 5. Title Builder Constraints & SEO Optimization
+    def test_05_title_builder_80_char_and_spam_removal(self) -> None:
+        res = analyze_and_build_titles(
+            seed_input="WOW L@@K HOT!! Silicone Air Fryer Liners Reusable Basket Nonstick FREE SHIPPING FAST",
+            corpus_titles=[
+                "Silicone Air Fryer Liners 2 Pack Reusable Nonstick Basket Pot Replacement",
+                "Reusable Silicone Air Fryer Liner Heat Resistant Dishwasher Safe Basket",
+                "Air Fryer Silicone Pot Liner Nonstick Reusable Baking Tray Kitchen Accessory",
+            ],
+            data_source_label="Test Corpus",
+            max_variations=5,
+        )
+        removed_lower = {w.lower() for w in res["removed_unnecessary_words"]}
+        self.assertIn("wow", removed_lower)
+        self.assertIn("hot", removed_lower)
+        self.assertIn("free", removed_lower)
+        self.assertIn("shipping", removed_lower)
+        self.assertGreaterEqual(len(res["suggestions"]), 2)
+        for s in res["suggestions"]:
+            self.assertLessEqual(s["character_count"], 80)
+            self.assertEqual(s["character_count"], len(s["title"]))
+            self.assertTrue(s["within_ebay_limit"])
+            self.assertNotIn("WOW", s["title"].upper())
+
+    # 6. 100 Winning Products Deduplication, History Exclusion & Verified Sales Honesty
+    def test_06_winning_products_dedup_and_strict_criteria(self) -> None:
+        raw_candidates = [
+            {"ebay_item_id": "v1|101|0", "title": "Cast Iron Skillet 12 Inch Pre-Seasoned", "verified_sales_30d": 28, "opportunity_score": 88.0},
+            {"ebay_item_id": "v1|101|0", "title": "Cast Iron Skillet 12 Inch Pre-Seasoned", "verified_sales_30d": 28, "opportunity_score": 88.0},  # exact dup ID
+            {"ebay_item_id": "v1|102|0", "title": "Cast Iron Skillet 12 Inch Pre-Seasoned", "verified_sales_30d": 25, "opportunity_score": 85.0},  # dup title fp
+            {"ebay_item_id": "v1|103|0", "title": "Bamboo Drawer Organizer Expandable", "verified_sales_30d": 9, "opportunity_score": 79.0},       # < 15 sales
+            {"ebay_item_id": "v1|104|0", "title": "Glass Food Storage Containers 10pc", "verified_sales_30d": 42, "opportunity_score": 92.0},      # previously seen
+            {"ebay_item_id": "v1|105|0", "title": "Gooseneck Electric Pour Over Kettle", "verified_sales_30d": 19, "opportunity_score": 81.0},     # qualifies!
+        ]
+        excluded = {"v1|104|0"}
+        qualified = deduplicate_and_filter_products(
+            candidates=raw_candidates,
+            excluded_ids=excluded,
+            min_verified_sales_30d=15,
+            verified_sales_available=True,
+            target_count=100,
+        )
+        # Only 2 items qualify (101 and 105); never padded to 100!
+        self.assertEqual(len(qualified), 2)
+        self.assertEqual([q["ebay_item_id"] for q in qualified], ["v1|101|0", "v1|105|0"])
+
+    # 7. Missing eBay Credentials Handled Honestly (Never Fabricates Data)
+    def test_07_unconfigured_ebay_api_returns_honest_error(self) -> None:
+        headers = self._register_and_get_headers("charlie@marketlens.test", "Charlie User")
+        search_resp = self.client.post(
+            "/api/research/search",
+            headers=headers,
+            json={"query": "garlic press"},
+        )
+        self.assertEqual(search_resp.status_code, 503)
+        self.assertEqual(search_resp.json()["detail"]["code"], "EBAY_CREDENTIALS_MISSING")
+
+        # Analytics engine never fabricates 30d sales when absent
+        enriched = enrich_product_list(
+            items=[{
+                "ebay_item_id": "v1|999|0",
+                "title": "Test Ceramic Mug",
+                "price_usd": 24.99,
+                "shipping_cost_usd": 0.0,
+                "item_web_url": "https://www.ebay.com/itm/999",
+                "category_id": "20650",
+                "category_name": "Glassware & Drinkware",
+                "verified_sales_30d": None,
+                "sales_data_status": "unavailable",
+                "sales_data_source": "Unavailable",
+                "total_listing_sold_qty": None,
+                "seller_feedback_percent": 99.5,
+            }],
+            total_marketplace_matches=45,
+        )
+        prod = enriched["products"][0]
+        self.assertIsNone(prod["verified_sales_30d"])
+        self.assertIsNone(prod["estimated_monthly_revenue"])
+        self.assertEqual(prod["demand_level"], "Unavailable")
+
+    # 8. CSV & Excel Export Generation
+    def test_08_csv_and_xlsx_exports(self) -> None:
+        sample = [{
+            "ebay_item_id": "v1|777|0",
+            "title": "Nonstick Baking Sheet Set of 3",
+            "category_name": "Bakeware",
+            "price_usd": 29.99,
+            "shipping_cost_usd": 0.0,
+            "verified_sales_30d": None,
+            "sales_data_status": "unavailable",
+            "active_listings_count": 64,
+            "competition_level": "Medium",
+            "demand_level": "Unavailable",
+            "opportunity_score": 76.9,
+            "estimated_monthly_revenue": None,
+            "estimated_unit_profit": 11.98,
+            "seller_username": "kitchen_pro",
+            "seller_feedback_percent": 99.4,
+            "item_web_url": "https://www.ebay.com/itm/777",
+            "last_researched_at": "2026-12-05T09:00:00Z",
+        }]
+        csv_bytes = generate_csv_bytes(sample)
+        csv_text = csv_bytes.decode("utf-8-sig")
+        self.assertIn("Nonstick Baking Sheet Set of 3", csv_text)
+        self.assertIn("Unavailable", csv_text)
+
+        xlsx_bytes = generate_xlsx_bytes(sample)
+        wb = load_workbook(io.BytesIO(xlsx_bytes))
+        ws = wb.active
+        self.assertEqual(ws.cell(row=2, column=2).value, "Nonstick Baking Sheet Set of 3")
+        self.assertEqual(ws.cell(row=2, column=6).value, "Unavailable")
+
+    # 9. Saved Export, Winning Run Export Isolation, Settings & Taxonomy Guard
+    def test_09_saved_export_winning_export_and_settings(self) -> None:
+        headers = self._register_and_get_headers("dana@marketlens.test", "Dana Seller")
+
+        # Save a product and export via GET /api/research/saved/export
+        prod = {
+            "ebay_item_id": "v1|555001|0",
+            "title": "Silicone Air Fryer Liner Reusable Basket",
+            "price_usd": 14.99,
+            "item_web_url": "https://www.ebay.com/itm/555001",
+            "category_id": "20667",
+            "category_name": "Small Kitchen Appliances",
+        }
+        save_r = self.client.post(
+            "/api/research/saved",
+            headers=headers,
+            json={"ebay_item_id": prod["ebay_item_id"], "notes": "Top Q4 item", "product_snapshot": prod},
+        )
+        self.assertEqual(save_r.status_code, 201)
+
+        csv_saved = self.client.get("/api/research/saved/export?format=csv", headers=headers)
+        self.assertEqual(csv_saved.status_code, 200)
+        self.assertIn("Silicone Air Fryer Liner Reusable Basket", csv_saved.text)
+
+        xlsx_saved = self.client.get("/api/research/saved/export?format=xlsx", headers=headers)
+        self.assertEqual(xlsx_saved.status_code, 200)
+        wb = load_workbook(io.BytesIO(xlsx_saved.content))
+        self.assertEqual(wb.active.cell(row=2, column=2).value, "Silicone Air Fryer Liner Reusable Basket")
+
+        # Settings preserve explicit 0.0 sales tax
+        set_r = self.client.put(
+            "/api/account/settings",
+            headers=headers,
+            json={
+                "theme_preference": "light",
+                "fee_settings": {"no_store_fvf_percent": 12.7, "default_sales_tax_percent": 0.0, "default_store_subscriber": True},
+            },
+        )
+        self.assertEqual(set_r.status_code, 200)
+        self.assertEqual(set_r.json()["fee_settings"]["default_sales_tax_percent"], 0.0)
+
+        # Taxonomy verify returns honest 503 when unconfigured
+        tax_r = self.client.get("/api/research/verify-categories", headers=headers)
+        self.assertEqual(tax_r.status_code, 503)
+
+    # 10. PostgreSQL SQL Translator Sanity
+    def test_10_postgres_sql_translator(self) -> None:
+        from backend.database import _translate_sql_for_postgres
+
+        q1 = _translate_sql_for_postgres("SELECT * FROM users WHERE email = ? AND id = '?'")
+        self.assertEqual(q1, "SELECT * FROM users WHERE email = %s AND id = '?'")
+
+        q2 = _translate_sql_for_postgres(
+            "INSERT OR IGNORE INTO winning_discovery_history (user_id, run_id, ebay_item_id, displayed_at) VALUES (?, ?, ?, ?)"
+        )
+        self.assertIn("ON CONFLICT DO NOTHING", q2)
+        self.assertNotIn("INSERT OR IGNORE", q2)
+
+        q3 = _translate_sql_for_postgres(
+            "INSERT OR REPLACE INTO products (ebay_item_id, title) VALUES (?, ?)"
+        )
+        self.assertIn("ON CONFLICT (ebay_item_id) DO UPDATE SET title = EXCLUDED.title", q3)
+
+    # 11. eBay Marketplace Account Deletion: Token Generation & GET SHA-256 Challenge
+    def test_11_ebay_notification_token_and_get_challenge(self) -> None:
+        import hashlib
+        from unittest.mock import patch
+
+        from backend.config import reload_ebay_notification_env
+        from backend.services.ebay_notifications import (
+            generate_verification_token,
+            validate_verification_token,
+        )
+
+        # Token length & character rules (32-80 chars)
+        tok = generate_verification_token(48)
+        self.assertEqual(len(tok), 48)
+        self.assertEqual(validate_verification_token(tok), tok)
+        with self.assertRaises(ValueError):
+            validate_verification_token("too_short_token")
+        with self.assertRaises(ValueError):
+            validate_verification_token("a" * 81)
+
+        # Missing token returns honest 503
+        reload_ebay_notification_env("", "")
+        r_missing = self.client.get("/api/ebay/notifications?challenge_code=abc123")
+        self.assertEqual(r_missing.status_code, 503)
+
+        # Authenticated token generation endpoint (mock _upsert_env_file so repo .env stays untouched)
+        headers = self._register_and_get_headers("notif_admin@marketlens.test", "Notif Admin")
+        with patch("backend.routers.account._upsert_env_file"):
+            gen_r = self.client.post(
+                "/api/account/ebay-notification-token",
+                headers=headers,
+                json={"generate_new": True, "token_length": 48},
+            )
+        self.assertEqual(gen_r.status_code, 200)
+        generated_tok = gen_r.json()["verification_token"]
+        self.assertEqual(len(generated_tok), 48)
+
+        # GET challenge verification over reverse proxy headers (Render HTTPS simulation)
+        challenge_code = "ebay_challenge_987654321"
+        expected_endpoint = "https://market-lens-app.onrender.com/api/ebay/notifications"
+        expected_hash = hashlib.sha256(
+            f"{challenge_code}{generated_tok}{expected_endpoint}".encode("utf-8")
+        ).hexdigest()
+
+        r_ok = self.client.get(
+            f"/api/ebay/notifications?challenge_code={challenge_code}",
+            headers={
+                "X-Forwarded-Proto": "https",
+                "X-Forwarded-Host": "market-lens-app.onrender.com",
+            },
+        )
+        self.assertEqual(r_ok.status_code, 200)
+        self.assertEqual(r_ok.json(), {"challengeResponse": expected_hash})
+
+    # 12. eBay Marketplace Account Deletion: POST ECDSA Signature Verification & Data Scrubbing
+    def test_12_ebay_notification_post_signature_and_data_deletion(self) -> None:
+        import base64
+        import json
+        from unittest.mock import patch
+
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        from backend.database import db_session, utc_now_iso
+
+        # Seed a user, saved product, research session, and products row containing eBay seller PII
+        headers = self._register_and_get_headers("buyer_privacy@marketlens.test", "Privacy Tester")
+        me = self.client.get("/api/auth/me", headers=headers).json()
+        uid = me["id"]
+
+        target_seller = "deleted_ebay_seller_2026"
+        other_seller = "active_ebay_seller_2026"
+
+        saved_target = {
+            "ebay_item_id": "v1|888111|0",
+            "title": "Stainless Steel Mixing Bowl Set",
+            "price_usd": 29.99,
+            "item_web_url": "https://www.ebay.com/itm/888111",
+            "category_id": "20625",
+            "category_name": "Kitchen, Dining & Bar",
+            "seller_username": target_seller,
+            "seller_feedback_score": 450,
+            "seller_feedback_percent": 99.1,
+        }
+        saved_other = {
+            "ebay_item_id": "v1|888222|0",
+            "title": "Ceramic Coffee Pour Over Dripper",
+            "price_usd": 21.50,
+            "item_web_url": "https://www.ebay.com/itm/888222",
+            "category_id": "20670",
+            "category_name": "Coffee, Tea & Espresso Makers",
+            "seller_username": other_seller,
+            "seller_feedback_score": 900,
+            "seller_feedback_percent": 99.8,
+        }
+        self.client.post(
+            "/api/research/saved",
+            headers=headers,
+            json={"ebay_item_id": saved_target["ebay_item_id"], "notes": "Keep item", "product_snapshot": saved_target},
+        )
+        self.client.post(
+            "/api/research/saved",
+            headers=headers,
+            json={"ebay_item_id": saved_other["ebay_item_id"], "notes": "Active seller", "product_snapshot": saved_other},
+        )
+        with db_session() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO products
+                    (ebay_item_id, marketplace_id, category_id, category_name, title, item_web_url,
+                     price_usd, seller_username, seller_feedback_score, seller_feedback_percent, last_researched_at)
+                VALUES (?, 'EBAY_US', '20625', 'Kitchen, Dining & Bar', ?, ?, 29.99, ?, 450, 99.1, ?)
+                """,
+                ("v1|888111|0", "Stainless Steel Mixing Bowl Set", "https://www.ebay.com/itm/888111", target_seller, utc_now_iso()),
+            )
+            conn.execute(
+                """
+                INSERT INTO research_sessions
+                    (id, user_id, module, query_text, marketplace_id, category_scope, result_count, data_source, status, summary_json, results_json, created_at)
+                VALUES ('sess-privacy-1', ?, 'product_research', 'mixing bowl', 'EBAY_US', 'Home & Kitchen', 2, 'eBay Browse API', 'completed', '{}', ?, ?)
+                """,
+                (uid, json.dumps([saved_target, saved_other]), utc_now_iso()),
+            )
+
+        # Generate ECDSA keypair for real cryptographic signature testing
+        priv_key = ec.generate_private_key(ec.SECP256R1())
+        pub_pem = priv_key.public_key().public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        ).decode("utf-8")
+
+        notification_payload = {
+            "metadata": {
+                "topic": "MARKETPLACE_ACCOUNT_DELETION",
+                "schemaVersion": "1.0",
+                "deprecated": False,
+            },
+            "notification": {
+                "notificationId": "notif-ebay-del-001",
+                "eventDate": "2026-12-06T02:00:00.000Z",
+                "publishDate": "2026-12-06T02:00:01.000Z",
+                "publishAttemptCount": 1,
+                "data": {
+                    "username": target_seller,
+                    "userId": "u-998877",
+                    "eiasToken": "eias-token-xyz",
+                },
+            },
+        }
+        raw_body = json.dumps(notification_payload, separators=(",", ":")).encode("utf-8")
+        sig_der = priv_key.sign(raw_body, ec.ECDSA(hashes.SHA1()))
+        header_obj = {
+            "alg": "ECDSA",
+            "kid": "test-ebay-kid-001",
+            "signature": base64.b64encode(sig_der).decode("ascii"),
+            "digest": "SHA1",
+        }
+        x_sig_header = base64.b64encode(json.dumps(header_obj).encode("utf-8")).decode("ascii")
+
+        async def _mock_fetch_key(kid: str) -> dict:
+            return {"key": pub_pem, "algorithm": "ECDSA", "digest": "SHA1"}
+
+        with patch("backend.services.ebay_notifications.fetch_ebay_public_key", side_effect=_mock_fetch_key):
+            # 1) Missing signature -> 412
+            r_no_sig = self.client.post("/api/ebay/notifications", data=raw_body)
+            self.assertEqual(r_no_sig.status_code, 412)
+
+            # 2) Tampered body -> 412
+            tampered_body = raw_body.replace(b"deleted_ebay_seller_2026", b"hacked_seller")
+            r_bad_sig = self.client.post(
+                "/api/ebay/notifications",
+                data=tampered_body,
+                headers={"X-EBAY-SIGNATURE": x_sig_header, "Content-Type": "application/json"},
+            )
+            self.assertEqual(r_bad_sig.status_code, 412)
+
+            # 3) Valid signature -> 200 & scrubs target_seller PII while keeping active_seller & user intact
+            r_valid = self.client.post(
+                "/api/ebay/notifications",
+                data=raw_body,
+                headers={"X-EBAY-SIGNATURE": x_sig_header, "Content-Type": "application/json"},
+            )
+            self.assertEqual(r_valid.status_code, 200, r_valid.text)
+            self.assertEqual(r_valid.json()["status"], "processed")
+            self.assertGreaterEqual(r_valid.json()["recordsScrubbed"], 3)
+
+            # 4) Idempotent replay -> 200 already_processed
+            r_replay = self.client.post(
+                "/api/ebay/notifications",
+                data=raw_body,
+                headers={"X-EBAY-SIGNATURE": x_sig_header, "Content-Type": "application/json"},
+            )
+            self.assertEqual(r_replay.status_code, 200)
+            self.assertEqual(r_replay.json()["status"], "already_processed")
+
+        # Verify target seller PII scrubbed in products, saved_products, and research_sessions
+        with db_session() as conn:
+            prod_row = conn.execute(
+                "SELECT seller_username, seller_feedback_score FROM products WHERE ebay_item_id = 'v1|888111|0'"
+            ).fetchone()
+            self.assertIsNone(prod_row["seller_username"])
+            self.assertIsNone(prod_row["seller_feedback_score"])
+
+        saved_list = self.client.get("/api/research/saved", headers=headers).json()["saved_products"]
+        by_id = {s["ebay_item_id"]: s["product"] for s in saved_list}
+        self.assertIsNone(by_id["v1|888111|0"]["seller_username"])
+        self.assertEqual(by_id["v1|888222|0"]["seller_username"], other_seller)
+
+        sess_res = self.client.get("/api/research/history/sess-privacy-1", headers=headers).json()["results"]
+        self.assertIsNone(sess_res[0]["seller_username"])
+        self.assertEqual(sess_res[1]["seller_username"], other_seller)
+
+        # Verify anonymized deletion audit log is visible in Settings
+        logs_res = self.client.get("/api/account/ebay-deletion-logs", headers=headers).json()["logs"]
+        self.assertTrue(any(l["notification_id"] == "notif-ebay-del-001" for l in logs_res))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

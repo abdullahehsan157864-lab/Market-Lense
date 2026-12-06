@@ -1,0 +1,451 @@
+"""
+Market Lens — Product Research, History, Saved Products & Export Router
+Strictly scoped to eBay USA -> Home & Kitchen.
+"""
+import json
+import uuid
+from typing import Any, Dict, List
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+import httpx
+
+from backend.config import (
+    EBAY_CATEGORY_TREE_ID,
+    EBAY_ENDPOINTS,
+    EBAY_TIMEOUT_SECONDS,
+    HOME_AND_KITCHEN_CATEGORIES,
+    get_ebay_runtime_config,
+)
+from backend.database import db_session, row_to_dict, rows_to_dicts, utc_now_iso
+from backend.models import ExportRequest, ProductSearchRequest, SaveProductRequest
+from backend.security import get_current_user
+from backend.services.analytics_engine import enrich_product_list
+from backend.services.ebay_auth import EbayAuthError, EbayCredentialsMissingError, EbayOAuthManager
+from backend.services.ebay_client import EbayAPIClient, EbayAPIError, EbayScopeUnavailableError
+from backend.services.exporter import generate_csv_bytes, generate_xlsx_bytes
+from backend.services.subscription import enforce_quota
+
+router = APIRouter(prefix="/api/research", tags=["Product Research"])
+
+
+@router.get("/categories")
+def list_home_kitchen_categories() -> Dict[str, Any]:
+    return {
+        "marketplace": "EBAY_US",
+        "vertical": "Home & Kitchen",
+        "categories": [
+            {"category_id": cid, "name": name}
+            for cid, name in sorted(HOME_AND_KITCHEN_CATEGORIES.items(), key=lambda x: x[1])
+        ],
+    }
+
+
+@router.post("/search")
+async def search_products(
+    req: ProductSearchRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    enforce_quota(current_user, "product_search")
+    client = EbayAPIClient()
+    fee_settings = json.loads(current_user.get("fee_settings_json") or "{}")
+    session_id = str(uuid.uuid4())
+    now = utc_now_iso()
+
+    try:
+        browse_res = await client.search_active_home_kitchen(
+            query=req.query.strip(),
+            category_id=req.category_id,
+            min_price=req.min_price,
+            max_price=req.max_price,
+            condition=req.condition,
+            sort_by=req.sort_by,
+            limit=req.limit,
+            user_id=current_user["id"],
+        )
+    except EbayCredentialsMissingError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "EBAY_CREDENTIALS_MISSING",
+                "message": str(exc),
+                "setup_url": "https://developer.ebay.com/",
+            },
+        )
+    except (EbayAuthError, EbayAPIError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={"code": "EBAY_API_ERROR", "message": str(exc)},
+        )
+
+    # Optionally check Marketplace Insights API for verified 30-day sales if enabled
+    verified_sales_map: Dict[str, int] = {}
+    data_source = browse_res["source"]
+    if get_ebay_runtime_config()["enable_marketplace_insights"]:
+        try:
+            sold_res = await client.search_verified_sold_items(
+                query=req.query.strip(),
+                category_id=req.category_id or "20625",
+                limit=50,
+                user_id=current_user["id"],
+            )
+            for s_item in sold_res.get("items", []):
+                sid = str(s_item.get("itemId", ""))
+                qty = s_item.get("totalSoldQuantity")
+                if sid and qty is not None:
+                    verified_sales_map[sid] = int(qty)
+            data_source = f"{browse_res['source']} + {sold_res['source']}"
+        except EbayScopeUnavailableError:
+            pass
+
+    enriched = enrich_product_list(
+        items=browse_res["items"],
+        total_marketplace_matches=browse_res["total_marketplace_matches"],
+        verified_sales_map=verified_sales_map,
+        fee_settings=fee_settings,
+    )
+
+    with db_session() as conn:
+        # Upsert researched products
+        for p in enriched["products"]:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO products
+                    (ebay_item_id, legacy_item_id, marketplace_id, category_id, category_name,
+                     title, item_web_url, image_url, price_usd, shipping_cost_usd, currency,
+                     condition, buying_options, seller_username, seller_feedback_score,
+                     seller_feedback_percent, verified_sales_30d, sales_data_status,
+                     sales_data_source, total_listing_sold_qty, active_listings_count,
+                     competition_level, demand_level, opportunity_score,
+                     estimated_monthly_revenue, estimated_unit_profit, data_provenance_json,
+                     last_researched_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    p["ebay_item_id"],
+                    p.get("legacy_item_id"),
+                    p["marketplace_id"],
+                    p["category_id"],
+                    p["category_name"],
+                    p["title"],
+                    p["item_web_url"],
+                    p.get("image_url"),
+                    p["price_usd"],
+                    p.get("shipping_cost_usd", 0.0),
+                    p.get("currency", "USD"),
+                    p.get("condition"),
+                    p.get("buying_options"),
+                    p.get("seller_username"),
+                    p.get("seller_feedback_score"),
+                    p.get("seller_feedback_percent"),
+                    p.get("verified_sales_30d"),
+                    p["sales_data_status"],
+                    p["sales_data_source"],
+                    p.get("total_listing_sold_qty"),
+                    p.get("active_listings_count"),
+                    p.get("competition_level"),
+                    p.get("demand_level"),
+                    p.get("opportunity_score"),
+                    p.get("estimated_monthly_revenue"),
+                    p.get("estimated_unit_profit"),
+                    json.dumps(p.get("data_provenance", {})),
+                    now,
+                ),
+            )
+
+        conn.execute(
+            """
+            INSERT INTO research_sessions
+                (id, user_id, module, query_text, marketplace_id, category_scope,
+                 result_count, data_source, status, summary_json, results_json, created_at)
+            VALUES (?, ?, 'product_research', ?, 'EBAY_US', 'Home & Kitchen', ?, ?, 'completed', ?, ?, ?)
+            """,
+            (
+                session_id,
+                current_user["id"],
+                req.query.strip(),
+                len(enriched["products"]),
+                data_source,
+                json.dumps(enriched["summary"]),
+                json.dumps(enriched["products"]),
+                now,
+            ),
+        )
+
+    return {
+        "session_id": session_id,
+        "query": req.query.strip(),
+        "marketplace": "EBAY_US",
+        "category_scope": "Home & Kitchen",
+        "data_source": data_source,
+        "fetched_at": now,
+        "excluded_non_home_kitchen": browse_res["excluded_non_home_kitchen"],
+        "summary": enriched["summary"],
+        "products": enriched["products"],
+    }
+
+
+@router.get("/item/{ebay_item_id:path}")
+async def get_product_detail(
+    ebay_item_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Fetch live item detail (including estimatedSoldQuantity if available) from Browse API."""
+    client = EbayAPIClient()
+    if client.auth.is_configured:
+        try:
+            detail = await client.get_item_details(ebay_item_id, user_id=current_user["id"])
+            return {"source": "eBay Browse API v1 (Live getItem)", "product": detail}
+        except EbayAPIError as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
+
+    # Fallback to user's own stored snapshot if already researched
+    with db_session() as conn:
+        row = row_to_dict(
+            conn.execute("SELECT * FROM products WHERE ebay_item_id = ?", (ebay_item_id,)).fetchone()
+        )
+    if row:
+        row["data_provenance"] = json.loads(row.pop("data_provenance_json", "{}"))
+        return {"source": "Local Research Cache", "product": row}
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Product not found in cache and eBay API credentials are not configured.",
+    )
+
+
+@router.get("/history")
+def get_research_history(
+    limit: int = 30,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    with db_session() as conn:
+        rows = rows_to_dicts(
+            conn.execute(
+                """
+                SELECT id, module, query_text, marketplace_id, category_scope,
+                       result_count, data_source, status, summary_json, created_at
+                FROM research_sessions
+                WHERE user_id = ?
+                ORDER BY created_at DESC
+                LIMIT ?
+                """,
+                (current_user["id"], min(limit, 100)),
+            ).fetchall()
+        )
+    for r in rows:
+        r["summary"] = json.loads(r.pop("summary_json", "{}"))
+    return {"history": rows}
+
+
+@router.get("/history/{session_id}")
+def get_research_session(
+    session_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    with db_session() as conn:
+        row = row_to_dict(
+            conn.execute(
+                "SELECT * FROM research_sessions WHERE id = ? AND user_id = ?",
+                (session_id, current_user["id"]),
+            ).fetchone()
+        )
+    if not row:
+        raise HTTPException(status_code=404, detail="Research session not found.")
+    row["summary"] = json.loads(row.pop("summary_json", "{}"))
+    row["results"] = json.loads(row.pop("results_json", "[]"))
+    return row
+
+
+@router.delete("/history/{session_id}")
+def delete_research_session(
+    session_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    with db_session() as conn:
+        cur = conn.execute(
+            "DELETE FROM research_sessions WHERE id = ? AND user_id = ?",
+            (session_id, current_user["id"]),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Research session not found.")
+    return {"status": "deleted", "session_id": session_id}
+
+
+@router.get("/saved")
+def list_saved_products(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
+    with db_session() as conn:
+        rows = rows_to_dicts(
+            conn.execute(
+                """
+                SELECT id, ebay_item_id, notes, product_snapshot_json, created_at
+                FROM saved_products
+                WHERE user_id = ?
+                ORDER BY created_at DESC
+                """,
+                (current_user["id"],),
+            ).fetchall()
+        )
+    items = []
+    for r in rows:
+        items.append({
+            "id": r["id"],
+            "ebay_item_id": r["ebay_item_id"],
+            "notes": r["notes"],
+            "created_at": r["created_at"],
+            "product": json.loads(r["product_snapshot_json"]),
+        })
+    return {"saved_products": items}
+
+
+@router.post("/saved", status_code=status.HTTP_201_CREATED)
+def save_product(
+    req: SaveProductRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    enforce_quota(current_user, "save_product")
+    saved_id = str(uuid.uuid4())
+    now = utc_now_iso()
+    with db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO saved_products (id, user_id, ebay_item_id, notes, product_snapshot_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, ebay_item_id) DO UPDATE SET
+                notes = excluded.notes,
+                product_snapshot_json = excluded.product_snapshot_json
+            """,
+            (saved_id, current_user["id"], req.ebay_item_id, req.notes, json.dumps(req.product_snapshot), now),
+        )
+    return {"status": "saved", "ebay_item_id": req.ebay_item_id, "created_at": now}
+
+
+@router.delete("/saved/{ebay_item_id:path}")
+def remove_saved_product(
+    ebay_item_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    with db_session() as conn:
+        cur = conn.execute(
+            "DELETE FROM saved_products WHERE user_id = ? AND ebay_item_id = ?",
+            (current_user["id"], ebay_item_id),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Saved product not found.")
+    return {"status": "removed", "ebay_item_id": ebay_item_id}
+
+
+@router.post("/export")
+def export_research(
+    req: ExportRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Response:
+    products: List[Dict[str, Any]] = []
+    if req.session_id:
+        with db_session() as conn:
+            row = conn.execute(
+                "SELECT results_json FROM research_sessions WHERE id = ? AND user_id = ?",
+                (req.session_id, current_user["id"]),
+            ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Research session not found.")
+        products = json.loads(row["results_json"])
+    elif req.products is not None:
+        products = req.products
+    else:
+        raise HTTPException(status_code=400, detail="Provide either session_id or products to export.")
+
+    safe_prefix = "".join(c for c in req.filename_prefix if c.isalnum() or c in ("_", "-")) or "market_lens"
+    if req.format.lower() == "xlsx":
+        data = generate_xlsx_bytes(products)
+        return Response(
+            content=data,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{safe_prefix}.xlsx"'},
+        )
+    data = generate_csv_bytes(products)
+    return Response(
+        content=data,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{safe_prefix}.csv"'},
+    )
+
+
+@router.get("/saved/export")
+def export_saved_products(
+    format: str = Query("csv"),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Response:
+    """Export all saved products belonging to the authenticated user."""
+    with db_session() as conn:
+        rows = rows_to_dicts(
+            conn.execute(
+                """
+                SELECT product_snapshot_json
+                FROM saved_products
+                WHERE user_id = ?
+                ORDER BY created_at DESC
+                """,
+                (current_user["id"],),
+            ).fetchall()
+        )
+    products = [json.loads(r["product_snapshot_json"]) for r in rows]
+    if format.lower() == "xlsx":
+        data = generate_xlsx_bytes(products, sheet_title="Saved Products")
+        return Response(
+            content=data,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": 'attachment; filename="market_lens_saved_products.xlsx"'},
+        )
+    data = generate_csv_bytes(products)
+    return Response(
+        content=data,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="market_lens_saved_products.csv"'},
+    )
+
+
+@router.get("/verify-categories")
+async def verify_taxonomy_categories(
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Verify official EBAY_US Home & Garden / Kitchen category tree via eBay Commerce Taxonomy API v1."""
+    oauth = EbayOAuthManager()
+    if not oauth.is_configured:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "EBAY_CREDENTIALS_MISSING",
+                "message": "Configure EBAY_CLIENT_ID and EBAY_CLIENT_SECRET to verify live eBay Taxonomy categories.",
+            },
+        )
+    try:
+        token = await oauth.get_access_token()
+        base = EBAY_ENDPOINTS[oauth.env]["taxonomy_tree"]
+        url = f"{base}/{EBAY_CATEGORY_TREE_ID}/get_category_subtree"
+        async with httpx.AsyncClient(timeout=EBAY_TIMEOUT_SECONDS) as client:
+            resp = await client.get(
+                url,
+                params={"category_id": "20625"},
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+            )
+        if resp.status_code != 200:
+            raise HTTPException(
+                status_code=502,
+                detail={"code": "EBAY_TAXONOMY_ERROR", "message": f"eBay Taxonomy API HTTP {resp.status_code}: {resp.text[:300]}"},
+            )
+        payload = resp.json()
+        node = payload.get("categorySubtreeNode", {})
+        cat = node.get("category", {})
+        children = node.get("childCategoryTreeNodes", [])
+        return {
+            "status": "verified",
+            "environment": oauth.env,
+            "category_tree_id": payload.get("categoryTreeId", EBAY_CATEGORY_TREE_ID),
+            "category_tree_version": payload.get("categoryTreeVersion"),
+            "verified_root": cat,
+            "child_subcategories_count": len(children),
+            "sample_subcategories": [
+                c.get("category", {}) for c in children[:10] if c.get("category")
+            ],
+        }
+    except (EbayCredentialsMissingError, EbayAuthError) as exc:
+        raise HTTPException(status_code=502, detail={"code": "EBAY_AUTH_ERROR", "message": str(exc)})
