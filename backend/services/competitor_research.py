@@ -60,9 +60,6 @@ def build_competitor_windows(
         for p in listings
         if p.get("tracked_delta_qty") is not None
     )
-    has_est_rates = any(p.get("est_30d_rate") is not None for p in listings)
-    base_30d_est_sold = sum(float(p.get("est_30d_rate") or 0.0) for p in listings)
-    base_30d_est_rev = sum(float(p.get("est_30d_revenue") or 0.0) for p in listings)
     pl_count = sum(1 for p in listings if p.get("is_private_label"))
 
     # Map itemId -> active price fallback
@@ -75,9 +72,6 @@ def build_competitor_windows(
         revenue_usd: Optional[float] = None
         high_velocity_count = 0
         low_velocity_count = 0
-
-        est_window_sold: Optional[int] = round(base_30d_est_sold * (days / 30.0)) if has_est_rates else None
-        est_window_rev: Optional[float] = round(base_30d_est_rev * (days / 30.0), 2) if has_est_rates else None
 
         if verified_sales_available:
             sold_units = 0
@@ -118,8 +112,8 @@ def build_competitor_windows(
             "verified_sold_items": sold_units,
             "verified_sold_listings": sold_listings_count,
             "verified_revenue_usd": revenue_usd,
-            "estimated_window_sold": est_window_sold,
-            "estimated_window_revenue_usd": est_window_rev,
+            "estimated_window_sold": None,
+            "estimated_window_revenue_usd": None,
             "lifetime_tracked_sold_qty": lifetime_tracked_sold,
             "lifetime_tracked_revenue_usd": lifetime_tracked_revenue,
             "tracked_snapshot_delta_qty": tracked_delta_total,
@@ -164,28 +158,11 @@ async def analyze_competitor_store(
     total_active = max(browse_res["total_marketplace_matches"], len(items))
     data_sources = [browse_res["source"]]
 
-    # Enrich top store items concurrently with Browse getItem (`estimatedSoldQuantity` & `brand`)
-    sem = asyncio.Semaphore(6)
-
-    async def _enrich_detail(it: Dict[str, Any]) -> None:
-        async with sem:
-            try:
-                det = await svc.get_item_detail(it["ebay_item_id"], user_id=user_id)
-                if det.get("total_listing_sold_qty") is not None:
-                    it["total_listing_sold_qty"] = det["total_listing_sold_qty"]
-                if det.get("estimated_remaining_qty") is not None:
-                    it["estimated_remaining_qty"] = det["estimated_remaining_qty"]
-                if det.get("brand") and not it.get("brand"):
-                    it["brand"] = det["brand"]
-                if det.get("item_creation_date") and not it.get("item_creation_date"):
-                    it["item_creation_date"] = det["item_creation_date"]
-            except Exception:
-                pass
-
+    # Enrich store items concurrently with Browse getItems / getItem (real sold qty, brand, age)
     if items:
-        await asyncio.gather(*[_enrich_detail(it) for it in items[:25]])
-        if any(it.get("total_listing_sold_qty") is not None for it in items[:25]):
-            data_sources.append("eBay Browse getItem v1 (Lifetime Sold)")
+        has_sold = await svc.enrich_items_details(items, max_items=100, user_id=user_id)
+        if has_sold:
+            data_sources.append("eBay Browse getItem v1 (Live Sold Qty)")
 
     # Optionally check Marketplace Insights for 90-day seller sales records (bucketed into 7/15/30/90d)
     insights_records: List[Dict[str, Any]] = []
@@ -255,8 +232,8 @@ async def analyze_competitor_store(
             if (p.get("sales_by_window") or {}).get(w_key) is not None
             else -1,
             p.get("verified_sales_30d") if p.get("verified_sales_30d") is not None else -1,
-            p.get("est_30d_rate") if p.get("est_30d_rate") is not None else -1.0,
             p.get("total_listing_sold_qty") if p.get("total_listing_sold_qty") is not None else -1,
+            p.get("tracked_delta_qty") if p.get("tracked_delta_qty") is not None else -1,
             float(p.get("opportunity_score") or 0.0),
             float(p.get("price_usd") or 0.0),
         ),

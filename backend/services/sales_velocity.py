@@ -1,11 +1,11 @@
 """
-Market Lens — Real eBay getItem Velocity & Snapshot Delta Tracker
-Computes transparent, non-fabricated sales metrics from official eBay API data:
-- Lifetime Sold Qty (`estimatedSoldQuantity` from eBay Browse `getItem`)
-- Listing Age (`itemCreationDate` from Browse `getItem` / `itemSummary`)
-- Estimated 30-Day Avg Rate (`lifetime_sold / months_active`, clearly marked as Estimated)
+Market Lens — Real eBay getItem Sold Count & Snapshot Delta Tracker
+Computes strictly factual, non-estimated sales metrics from official eBay API data:
+- Live Sold Qty (`estimatedSoldQuantity` reported by eBay Browse `getItem` / `getItems`)
+- Listing Age (`itemCreationDate` from Browse `getItem` / `getItems`)
+- Exact Total Sold Value (`sold_qty * price_usd`)
 - Database Snapshot Delta Tracking (`item_sales_snapshots`: real sold delta observed between checks)
-Never labels estimated rates as Marketplace Insights verified 30d sales.
+Zero prorated or estimated 30-day guesses are ever calculated.
 """
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -38,13 +38,11 @@ def compute_listing_velocity(
     now_dt: Optional[datetime] = None,
     record_snapshot: bool = True,
 ) -> Dict[str, Any]:
-    """Compute lifetime earnings, estimated 30d run-rate from getItem, and DB snapshot delta."""
+    """Compute real total sales value from eBay getItem sold count and DB snapshot delta (no estimates)."""
     ref = now_dt or datetime.now(timezone.utc)
     now_iso = ref.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     lifetime_revenue_usd: Optional[float] = None
-    est_30d_rate: Optional[float] = None
-    est_30d_revenue: Optional[float] = None
     listing_age_days: Optional[int] = None
     tracked_delta_qty: Optional[int] = None
     tracked_delta_days: Optional[int] = None
@@ -57,11 +55,6 @@ def compute_listing_velocity(
         qty_int = max(0, int(total_listing_sold_qty))
         price_val = max(0.0, float(price_usd or 0.0))
         lifetime_revenue_usd = round(qty_int * price_val, 2)
-
-        if listing_age_days is not None:
-            months_active = max(1.0, listing_age_days / 30.0)
-            est_30d_rate = round(qty_int / months_active, 1)
-            est_30d_revenue = round(est_30d_rate * price_val, 2)
 
         if ebay_item_id:
             try:
@@ -109,17 +102,15 @@ def compute_listing_velocity(
         velocity_source = "Verified 30d (eBay Marketplace Insights)"
     elif tracked_delta_qty is not None and tracked_delta_days is not None and tracked_delta_days >= 1:
         velocity_source = f"Observed Delta ({tracked_delta_days}d Snapshot)"
-    elif est_30d_rate is not None:
-        velocity_source = "Est. 30d Avg (getItem Lifetime / Age)"
     elif total_listing_sold_qty is not None:
-        velocity_source = "getItem Lifetime Sold"
+        velocity_source = "eBay Browse getItem (Live Sold Qty)"
     else:
-        velocity_source = "Browse Active Only"
+        velocity_source = "eBay Browse Active Catalog"
 
     return {
         "lifetime_revenue_usd": lifetime_revenue_usd,
-        "est_30d_rate": est_30d_rate,
-        "est_30d_revenue": est_30d_revenue,
+        "est_30d_rate": None,
+        "est_30d_revenue": None,
         "listing_age_days": listing_age_days,
         "tracked_delta_qty": tracked_delta_qty,
         "tracked_delta_days": tracked_delta_days,

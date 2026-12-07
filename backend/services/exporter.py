@@ -24,6 +24,9 @@ EXPORT_COLUMNS = [
     ("estimated_unit_profit", "Est. Unit Profit (USD)"),
     ("seller_username", "Seller Username"),
     ("seller_feedback_percent", "Seller Feedback (%)"),
+    ("total_listing_sold_qty", "Live Sold Qty (getItem)"),
+    ("lifetime_revenue_usd", "Total Sales Value (USD)"),
+    ("tracked_delta_qty", "Observed Snapshot Delta"),
     ("item_web_url", "eBay Product Link"),
     ("last_researched_at", "Research Timestamp (UTC)"),
 ]

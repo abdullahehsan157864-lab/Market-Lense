@@ -865,16 +865,19 @@ class TestMarketLensSuite(unittest.TestCase):
         self.assertEqual(svg.status_code, 200)
         self.assertIn("<svg", svg.text)
 
-    # 16. Sales Velocity Run-Rate & Database Snapshot Delta Tracking
-    def test_16_sales_velocity_est_rate_and_snapshot_delta(self) -> None:
+    # 16. Live Sales Values, Snapshot Delta Tracking & Batch getItems Enrichment (Zero Estimates)
+    def test_16_live_sales_and_snapshot_delta_no_estimates(self) -> None:
         from datetime import datetime, timedelta, timezone
+        from unittest.mock import patch
 
+        from backend.config import reload_ebay_env
+        from backend.services.ebay_marketplace import EbayMarketplaceService
         from backend.services.sales_velocity import compute_listing_velocity
 
         t0 = datetime(2026, 11, 20, 12, 0, 0, tzinfo=timezone.utc)
         created = (t0 - timedelta(days=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        # Day 0: 150 lifetime sold over 90 days (3 months) -> ~50.0/30d est. rate
+        # Day 0: 150 real sold -> exact $3000.00 value, and ZERO prorated est_30d_rate
         v1 = compute_listing_velocity(
             ebay_item_id="v1|snap_100|0",
             price_usd=20.0,
@@ -885,8 +888,8 @@ class TestMarketLensSuite(unittest.TestCase):
             record_snapshot=True,
         )
         self.assertEqual(v1["lifetime_revenue_usd"], 3000.0)
-        self.assertEqual(v1["est_30d_rate"], 50.0)
-        self.assertEqual(v1["est_30d_revenue"], 1000.0)
+        self.assertIsNone(v1["est_30d_rate"])
+        self.assertIsNone(v1["est_30d_revenue"])
         self.assertIsNone(v1["tracked_delta_qty"])
 
         # Day 5: sold count grew from 150 -> 168 (+18 real observed sales!)
@@ -903,6 +906,39 @@ class TestMarketLensSuite(unittest.TestCase):
         self.assertEqual(v2["tracked_delta_qty"], 18)
         self.assertEqual(v2["tracked_delta_days"], 5)
         self.assertIn("Observed Delta", v2["velocity_source"])
+
+        # Verify batch getItems enrichment attaches real sold counts across all items
+        async def _fake_req(self_svc, url, params=None, **kwargs):
+            return (
+                {
+                    "items": [
+                        {
+                            "itemId": "v1|b1|0",
+                            "price": {"value": "19.99"},
+                            "estimatedAvailabilities": [{"estimatedSoldQuantity": 42, "estimatedRemainingQuantity": 7}],
+                        },
+                        {
+                            "itemId": "v1|b2|0",
+                            "price": {"value": "29.99"},
+                            "estimatedAvailabilities": [{"estimatedSoldQuantity": 11, "estimatedRemainingQuantity": 3}],
+                        },
+                    ]
+                },
+                False,
+            )
+
+        reload_ebay_env("production", "dummy-id", "dummy-secret", enable_marketplace_insights=False)
+        try:
+            svc = EbayMarketplaceService()
+            sample_items = [{"ebay_item_id": "v1|b1|0"}, {"ebay_item_id": "v1|b2|0"}]
+            with patch("backend.services.ebay_marketplace.EbayMarketplaceService._request_json", new=_fake_req):
+                has_sold = asyncio.run(svc.enrich_items_details(sample_items, max_items=100))
+        finally:
+            reload_ebay_env("production", "", "", enable_marketplace_insights=False)
+
+        self.assertTrue(has_sold)
+        self.assertEqual(sample_items[0]["total_listing_sold_qty"], 42)
+        self.assertEqual(sample_items[1]["total_listing_sold_qty"], 11)
 
 
 if __name__ == "__main__":

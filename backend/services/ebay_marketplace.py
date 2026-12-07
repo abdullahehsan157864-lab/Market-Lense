@@ -412,24 +412,9 @@ class EbayMarketplaceService:
             "source": "eBay Browse API v1 (All Categories)",
         }
 
-    async def get_item_detail(self, ebay_item_id: str, user_id: Optional[str] = None) -> Dict[str, Any]:
-        """
-        Call eBay Browse getItem (`/buy/browse/v1/item/{item_id}`) to inspect:
-        - estimatedAvailabilities[].estimatedSoldQuantity (LIFETIME listing sold qty, NOT 30-day)
-        - estimatedRemainingQuantity
-        - brand / localizedAspects
-        """
-        base = EBAY_ENDPOINTS[self.auth.env]["browse_item"]
-        url = f"{base}/{ebay_item_id}"
-        raw, cache_hit = await self._request_json(
-            url,
-            params=None,
-            scope=SCOPE_PUBLIC,
-            api_name="eBay Browse getItem v1",
-            user_id=user_id,
-            cache_prefix="browse_getitem",
-        )
-
+    @staticmethod
+    def _parse_item_detail(raw: Dict[str, Any], fallback_item_id: str = "") -> Dict[str, Any]:
+        """Normalize a Browse getItem / getItems payload into sold qty, stock, brand, and creation date."""
         lifetime_sold: Optional[int] = None
         remaining_qty: Optional[int] = None
         for avail in raw.get("estimatedAvailabilities") or []:
@@ -447,9 +432,8 @@ class EbayMarketplaceService:
         price_val = float((raw.get("price") or {}).get("value") or 0.0)
         brand = extract_item_brand(raw)
         seller = raw.get("seller") or {}
-
         return {
-            "ebay_item_id": str(raw.get("itemId") or ebay_item_id),
+            "ebay_item_id": str(raw.get("itemId") or fallback_item_id),
             "title": raw.get("title") or "",
             "price_usd": round(price_val, 2),
             "condition": raw.get("condition"),
@@ -459,8 +443,117 @@ class EbayMarketplaceService:
             "seller_username": seller.get("username"),
             "item_web_url": raw.get("itemWebUrl"),
             "item_creation_date": raw.get("itemCreationDate"),
-            "cache_hit": cache_hit,
         }
+
+    async def get_item_detail(self, ebay_item_id: str, user_id: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Call eBay Browse getItem (`/buy/browse/v1/item/{item_id}`) to inspect:
+        - estimatedAvailabilities[].estimatedSoldQuantity (live listing sold qty)
+        - estimatedRemainingQuantity
+        - brand / localizedAspects
+        """
+        base = EBAY_ENDPOINTS[self.auth.env]["browse_item"]
+        url = f"{base}/{ebay_item_id}"
+        raw, cache_hit = await self._request_json(
+            url,
+            params=None,
+            scope=SCOPE_PUBLIC,
+            api_name="eBay Browse getItem v1",
+            user_id=user_id,
+            cache_prefix="browse_getitem",
+        )
+        parsed = self._parse_item_detail(raw, fallback_item_id=ebay_item_id)
+        parsed["cache_hit"] = cache_hit
+        return parsed
+
+    async def get_items_batch(self, item_ids: List[str], user_id: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+        """
+        Batch-fetch up to 20 items per call via Browse getItems (`GET /buy/browse/v1/item?item_ids=...`).
+        Returns a mapping of ebay_item_id -> normalized detail dict.
+        """
+        clean_ids = [str(x).strip() for x in item_ids if x and str(x).strip()]
+        if not clean_ids:
+            return {}
+        url = EBAY_ENDPOINTS[self.auth.env]["browse_item"]
+        raw, _ = await self._request_json(
+            url,
+            params={"item_ids": ",".join(clean_ids[:20])},
+            scope=SCOPE_PUBLIC,
+            api_name="eBay Browse getItems v1",
+            user_id=user_id,
+            cache_prefix="browse_getitems",
+        )
+        out: Dict[str, Dict[str, Any]] = {}
+        for item_raw in raw.get("items") or []:
+            parsed = self._parse_item_detail(item_raw)
+            if parsed.get("ebay_item_id"):
+                out[parsed["ebay_item_id"]] = parsed
+        return out
+
+    async def enrich_items_details(
+        self,
+        items: List[Dict[str, Any]],
+        max_items: int = 100,
+        user_id: Optional[str] = None,
+    ) -> bool:
+        """
+        Enrich normalized product dicts with real Browse getItems / getItem live sold quantities,
+        remaining stock, brand, and itemCreationDate across up to `max_items` listings.
+        Returns True if any listing reported `total_listing_sold_qty`.
+        """
+        targets = [it for it in items if it.get("ebay_item_id")][:max_items]
+        if not targets:
+            return False
+
+        def _apply_detail(it: Dict[str, Any], det: Dict[str, Any]) -> None:
+            if det.get("total_listing_sold_qty") is not None:
+                it["total_listing_sold_qty"] = det["total_listing_sold_qty"]
+            if det.get("estimated_remaining_qty") is not None:
+                it["estimated_remaining_qty"] = det["estimated_remaining_qty"]
+            if det.get("brand") and not it.get("brand"):
+                it["brand"] = det["brand"]
+            if det.get("item_creation_date") and not it.get("item_creation_date"):
+                it["item_creation_date"] = det["item_creation_date"]
+
+        detail_method_overridden = type(self).get_item_detail is not EbayMarketplaceService.get_item_detail
+        if not detail_method_overridden and len(targets) > 1:
+            batch_sem = asyncio.Semaphore(4)
+            by_id: Dict[str, Dict[str, Any]] = {}
+
+            async def _fetch_chunk(chunk_items: List[Dict[str, Any]]) -> None:
+                async with batch_sem:
+                    ids = [str(it["ebay_item_id"]) for it in chunk_items]
+                    try:
+                        res_map = await self.get_items_batch(ids, user_id=user_id)
+                        by_id.update(res_map)
+                    except Exception:
+                        for it in chunk_items[:5]:
+                            try:
+                                det = await self.get_item_detail(str(it["ebay_item_id"]), user_id=user_id)
+                                by_id[str(it["ebay_item_id"])] = det
+                            except Exception:
+                                pass
+
+            chunks = [targets[i : i + 20] for i in range(0, len(targets), 20)]
+            await asyncio.gather(*[_fetch_chunk(ch) for ch in chunks])
+            for it in targets:
+                det = by_id.get(str(it["ebay_item_id"]))
+                if det:
+                    _apply_detail(it, det)
+        else:
+            sem = asyncio.Semaphore(6)
+
+            async def _enrich_single(it: Dict[str, Any]) -> None:
+                async with sem:
+                    try:
+                        det = await self.get_item_detail(str(it["ebay_item_id"]), user_id=user_id)
+                        _apply_detail(it, det)
+                    except Exception:
+                        pass
+
+            await asyncio.gather(*[_enrich_single(it) for it in targets[:25]])
+
+        return any(it.get("total_listing_sold_qty") is not None for it in targets)
 
     async def search_marketplace_insights(
         self,

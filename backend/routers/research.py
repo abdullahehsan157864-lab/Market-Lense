@@ -140,26 +140,15 @@ async def search_products(
         except EbayScopeUnavailableError:
             pass
 
-    # Enrich top results concurrently with Browse getItem (`estimatedSoldQuantity` & listing age)
+    # Enrich results concurrently with Browse getItems / getItem (`estimatedSoldQuantity` & listing age)
     if browse_res["items"]:
         svc_detail = EbayMarketplaceService()
-        sem = asyncio.Semaphore(5)
-
-        async def _enrich_search_item(it: Dict[str, Any]) -> None:
-            async with sem:
-                try:
-                    det = await svc_detail.get_item_detail(it["ebay_item_id"], user_id=current_user["id"])
-                    if det.get("total_listing_sold_qty") is not None:
-                        it["total_listing_sold_qty"] = det["total_listing_sold_qty"]
-                    if det.get("brand") and not it.get("brand"):
-                        it["brand"] = det["brand"]
-                    if det.get("item_creation_date") and not it.get("item_creation_date"):
-                        it["item_creation_date"] = det["item_creation_date"]
-                except Exception:
-                    pass
-
-        await asyncio.gather(*[_enrich_search_item(it) for it in browse_res["items"][:15]])
-        if any(it.get("total_listing_sold_qty") is not None for it in browse_res["items"][:15]):
+        has_sold = await svc_detail.enrich_items_details(
+            browse_res["items"],
+            max_items=50,
+            user_id=current_user["id"],
+        )
+        if has_sold:
             data_source = f"{data_source} + getItem"
 
     enriched = enrich_product_list(

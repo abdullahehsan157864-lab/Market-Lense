@@ -190,8 +190,8 @@ def deduplicate_and_filter_products(
     qualified.sort(
         key=lambda p: (
             p.get("verified_sales_30d") if p.get("verified_sales_30d") is not None else -1,
-            p.get("est_30d_rate") if p.get("est_30d_rate") is not None else -1.0,
             p.get("total_listing_sold_qty") if p.get("total_listing_sold_qty") is not None else -1,
+            p.get("tracked_delta_qty") if p.get("tracked_delta_qty") is not None else -1,
             float(p.get("opportunity_score") or 0.0),
             float(p.get("seller_feedback_percent") or 0.0),
         ),
@@ -340,24 +340,9 @@ async def execute_winning_products_run(
                 excluded_fingerprints=excluded_fps,
                 strict_30d_sales=strict_30d_sales,
             )
-            sem = asyncio.Semaphore(5)
-
-            async def _enrich_one(item: Dict[str, Any]) -> None:
-                async with sem:
-                    try:
-                        detail = await marketplace.get_item_detail(item["ebay_item_id"], user_id=user_id)
-                        if detail.get("total_listing_sold_qty") is not None:
-                            item["total_listing_sold_qty"] = detail["total_listing_sold_qty"]
-                        if detail.get("brand") and not item.get("brand"):
-                            item["brand"] = detail["brand"]
-                        if detail.get("item_creation_date") and not item.get("item_creation_date"):
-                            item["item_creation_date"] = detail["item_creation_date"]
-                    except Exception:
-                        pass
-
-            await asyncio.gather(*[_enrich_one(it) for it in pre_ranked[:25]])
-            if any(it.get("total_listing_sold_qty") is not None for it in pre_ranked[:25]):
-                data_sources_used.add("eBay Browse getItem (Lifetime Qty & Est. 30d Rate)")
+            has_sold = await marketplace.enrich_items_details(pre_ranked, max_items=100, user_id=user_id)
+            if has_sold:
+                data_sources_used.add("eBay Browse getItem v1 (Live Sold Qty)")
 
         collected = apply_sales_velocity_to_list(collected, record_snapshot=False)
         final_products = deduplicate_and_filter_products(
