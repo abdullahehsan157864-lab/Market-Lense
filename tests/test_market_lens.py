@@ -1315,6 +1315,12 @@ class TestMarketLensSuite(unittest.TestCase):
         seller_counter = {"n": 0}
 
         async def _fake_browse(self_svc, **kwargs):
+            limit_val = int(kwargs.get("limit") or 50)
+            offset_val = int(kwargs.get("offset") or 0)
+            self.assertTrue(
+                offset_val == 0 or (limit_val > 0 and offset_val % limit_val == 0),
+                f"eBay Browse requires offset ({offset_val}) to be 0 or multiple of limit ({limit_val})",
+            )
             seller_counter["n"] += 1
             idx_n = seller_counter["n"]
             q = kwargs.get("query") or "seed"

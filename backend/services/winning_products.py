@@ -251,7 +251,7 @@ async def execute_winning_products_run(
         for cid_k in list(by_cat.keys()):
             if by_cat[cid_k]:
                 ordered_seeds.append(by_cat[cid_k].pop(0))
-    browse_offset = ((past_runs * 20) % 120) if past_runs > 0 else 0
+    browse_offset = ((max(0, past_runs - 1) // max(1, len(seeds))) * 50) % 150
 
     _update_run_progress(run_id, "running", 5, f"Connecting to eBay USA APIs ({category_label})...")
 
