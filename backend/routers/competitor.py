@@ -8,6 +8,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
+from backend.config import SALES_WINDOWS
 from backend.database import db_session, utc_now_iso
 from backend.security import get_current_user
 from backend.services.competitor_research import analyze_competitor_store
@@ -44,7 +45,7 @@ async def analyze_competitor(
             category_id=req.category_id,
             subcategory_id=req.subcategory_id,
             query=req.query,
-            window_days=req.window_days if req.window_days in (7, 15, 30, 90) else 30,
+            window_days=req.window_days if req.window_days in SALES_WINDOWS else 30,
             exclude_private_label=req.exclude_private_label,
             limit=req.limit,
             fee_settings=fee_settings,

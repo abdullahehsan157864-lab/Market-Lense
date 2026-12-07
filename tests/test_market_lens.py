@@ -940,6 +940,128 @@ class TestMarketLensSuite(unittest.TestCase):
         self.assertEqual(sample_items[0]["total_listing_sold_qty"], 42)
         self.assertEqual(sample_items[1]["total_listing_sold_qty"], 11)
 
+    # 17. RapidAPI Sold History Integration Across 7, 15, 30, 60, and 90 Day Windows
+    def test_17_rapidapi_sold_windows_7_15_30_60_90(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        from unittest.mock import patch
+
+        from backend.config import reload_ebay_env, reload_rapidapi_env
+        from backend.services.rapidapi_sold import (
+            extract_legacy_item_id,
+            parse_sold_date,
+        )
+
+        self.assertEqual(extract_legacy_item_id("v1|284512345678|0"), "284512345678")
+        self.assertEqual(extract_legacy_item_id("https://www.ebay.com/itm/284512345678?hash=abc"), "284512345678")
+        self.assertIsNotNone(parse_sold_date("Dec 01, 2026"))
+        self.assertIsNotNone(parse_sold_date("Sold Jun 11, 2022"))
+
+        headers = self._register_and_get_headers("rapid_tester@marketlens.test", "Rapid Tester")
+        now_dt = datetime.now(timezone.utc)
+
+        async def _fake_browse(self_svc, **kwargs):
+            return {
+                "items": [
+                    {
+                        "ebay_item_id": "v1|777000111222|0",
+                        "marketplace_id": "EBAY_US",
+                        "category_id": "20625",
+                        "category_name": "Kitchen, Dining & Bar",
+                        "title": "Stainless Garlic Press Rocker Heavy Duty",
+                        "item_web_url": "https://www.ebay.com/itm/777000111222",
+                        "price_usd": 20.00,
+                        "shipping_cost_usd": 0.0,
+                        "seller_username": "rapid_kitchen_store",
+                        "seller_feedback_percent": 99.6,
+                        "brand": "Generic",
+                    }
+                ],
+                "total_marketplace_matches": 1,
+                "source": "eBay Browse API v1",
+            }
+
+        async def _fake_get_item(self_svc, item_id, user_id=None):
+            return {"ebay_item_id": item_id, "total_listing_sold_qty": 95}
+
+        # Five sold transactions across 3d, 12d, 25d, 50d, and 80d ago
+        async def _fake_rapid_search(self_svc, **kwargs):
+            return {
+                "items": [
+                    {
+                        "legacy_item_id": "777000111222",
+                        "title": "Stainless Garlic Press Rocker Heavy Duty",
+                        "sale_price": 20.0,
+                        "sold_at": (now_dt - timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "seller_username": "rapid_kitchen_store",
+                        "link": "https://www.ebay.com/itm/777000111222",
+                    },
+                    {
+                        "legacy_item_id": "777000111222",
+                        "title": "Stainless Garlic Press Rocker Heavy Duty",
+                        "sale_price": 20.0,
+                        "sold_at": (now_dt - timedelta(days=12)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "seller_username": "rapid_kitchen_store",
+                        "link": "https://www.ebay.com/itm/777000111222",
+                    },
+                    {
+                        "legacy_item_id": "777000111222",
+                        "title": "Stainless Garlic Press Rocker Heavy Duty",
+                        "sale_price": 20.0,
+                        "sold_at": (now_dt - timedelta(days=25)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "seller_username": "rapid_kitchen_store",
+                        "link": "https://www.ebay.com/itm/777000111222",
+                    },
+                    {
+                        "legacy_item_id": "777000111222",
+                        "title": "Stainless Garlic Press Rocker Heavy Duty",
+                        "sale_price": 20.0,
+                        "sold_at": (now_dt - timedelta(days=50)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "seller_username": "rapid_kitchen_store",
+                        "link": "https://www.ebay.com/itm/777000111222",
+                    },
+                    {
+                        "legacy_item_id": "777000111222",
+                        "title": "Stainless Garlic Press Rocker Heavy Duty",
+                        "sale_price": 20.0,
+                        "sold_at": (now_dt - timedelta(days=80)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "seller_username": "rapid_kitchen_store",
+                        "link": "https://www.ebay.com/itm/777000111222",
+                    },
+                ],
+                "provider": "ebay_avg_price",
+                "source": "RapidAPI eBay Sold (ebay-average-selling-price.p.rapidapi.com)",
+                "total_results": 5,
+            }
+
+        reload_ebay_env("production", "dummy-id", "dummy-secret", enable_marketplace_insights=False)
+        reload_rapidapi_env("test-rapid-key", "ebay-average-selling-price.p.rapidapi.com")
+        try:
+            with (
+                patch("backend.services.ebay_marketplace.EbayMarketplaceService.search_browse", new=_fake_browse),
+                patch("backend.services.ebay_marketplace.EbayMarketplaceService.get_item_detail", new=_fake_get_item),
+                patch("backend.services.rapidapi_sold.RapidApiSoldService.search_sold_items", new=_fake_rapid_search),
+            ):
+                r_comp = self.client.post(
+                    "/api/competitor/analyze",
+                    headers=headers,
+                    json={"seller_username": "rapid_kitchen_store", "window_days": 60},
+                )
+        finally:
+            reload_ebay_env("production", "", "", enable_marketplace_insights=False)
+            reload_rapidapi_env("")
+
+        self.assertEqual(r_comp.status_code, 200, r_comp.text)
+        body = r_comp.json()
+        self.assertTrue(body["verified_sales_available"])
+        self.assertEqual(body["selected_window_days"], 60)
+        # Verify exact cumulative counts across 7, 15, 30, 60, and 90 days!
+        self.assertEqual(body["windows"]["7"]["verified_sold_items"], 1)
+        self.assertEqual(body["windows"]["15"]["verified_sold_items"], 2)
+        self.assertEqual(body["windows"]["30"]["verified_sold_items"], 3)
+        self.assertEqual(body["windows"]["60"]["verified_sold_items"], 4)
+        self.assertEqual(body["windows"]["90"]["verified_sold_items"], 5)
+        self.assertEqual(body["windows"]["60"]["verified_revenue_usd"], 80.0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

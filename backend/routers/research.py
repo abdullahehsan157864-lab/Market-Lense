@@ -16,6 +16,7 @@ from backend.config import (
     EBAY_ENDPOINTS,
     EBAY_TIMEOUT_SECONDS,
     HOME_AND_KITCHEN_CATEGORIES,
+    SALES_WINDOWS,
     get_ebay_runtime_config,
 )
 from backend.database import db_session, row_to_dict, rows_to_dicts, utc_now_iso
@@ -28,6 +29,11 @@ from backend.services.ebay_client import EbayAPIClient, EbayAPIError, EbayScopeU
 from backend.services.ebay_marketplace import EbayMarketplaceService
 from backend.services.exporter import generate_csv_bytes, generate_xlsx_bytes
 from backend.services.private_label import annotate_and_filter_private_label
+from backend.services.rapidapi_sold import (
+    RapidApiSoldError,
+    RapidApiSoldService,
+    aggregate_sold_records_to_windows,
+)
 from backend.services.sales_velocity import apply_sales_velocity_to_list
 from backend.services.subscription import enforce_quota
 
@@ -157,6 +163,41 @@ async def search_products(
         verified_sales_map=verified_sales_map,
         fee_settings=fee_settings,
     )
+
+    # Optional RapidAPI sold-history fallback for 7 / 15 / 30 / 60 / 90 day dates when Insights is unavailable
+    market_sold_windows: Optional[Dict[str, Dict[str, Any]]] = None
+    rapid_svc = RapidApiSoldService()
+    historical_sold_source: Optional[str] = "eBay Marketplace Insights v1_beta" if verified_sales_map else None
+    if not verified_sales_map and rapid_svc.is_configured and enriched["products"]:
+        try:
+            r_res = await rapid_svc.search_sold_items(
+                query=req.query.strip(),
+                category_id=None if cat_id_clean.lower() in ("", "all") else cat_id_clean,
+                max_results=200,
+            )
+            r_items = r_res.get("items") or []
+            if r_items:
+                agg = aggregate_sold_records_to_windows(
+                    sold_records=r_items,
+                    active_listings=enriched["products"],
+                    windows=SALES_WINDOWS,
+                )
+                market_sold_windows = agg["window_totals"]
+                historical_sold_source = r_res["source"]
+                data_source = f"{data_source} + {historical_sold_source}"
+                for p in enriched["products"]:
+                    eid = str(p.get("ebay_item_id") or "")
+                    win_map = agg["by_item_window"].get(eid)
+                    if win_map:
+                        p["sales_by_window"] = win_map
+                        p["verified_sales_30d"] = int(win_map.get("30") or 0)
+                        p["sales_data_status"] = f"Live ({historical_sold_source})"
+                        p["sales_data_source"] = historical_sold_source
+                    if eid in agg["by_item_last_sold"]:
+                        p["last_sold_date"] = agg["by_item_last_sold"][eid]
+        except RapidApiSoldError:
+            pass
+
     enriched["products"], _ = annotate_and_filter_private_label(
         enriched["products"],
         exclude_private_label=False,
@@ -238,6 +279,9 @@ async def search_products(
         "data_source": data_source,
         "fetched_at": now,
         "excluded_non_home_kitchen": browse_res["excluded_non_home_kitchen"],
+        "historical_sold_source": historical_sold_source,
+        "rapidapi_configured": rapid_svc.is_configured,
+        "market_sold_windows": market_sold_windows,
         "summary": enriched["summary"],
         "products": enriched["products"],
     }

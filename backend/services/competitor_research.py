@@ -12,13 +12,18 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from backend.config import get_ebay_runtime_config
+from backend.config import SALES_WINDOWS, get_ebay_runtime_config
 from backend.database import utc_now_iso
 from backend.services.analytics_engine import enrich_product_list
 from backend.services.category_catalog import resolve_category_label
 from backend.services.ebay_client import EbayScopeUnavailableError
 from backend.services.ebay_marketplace import EbayMarketplaceService, is_within_days
 from backend.services.private_label import annotate_and_filter_private_label
+from backend.services.rapidapi_sold import (
+    RapidApiSoldError,
+    RapidApiSoldService,
+    aggregate_sold_records_to_windows,
+)
 from backend.services.sales_velocity import apply_sales_velocity_to_list
 
 
@@ -36,11 +41,11 @@ def build_competitor_windows(
     insights_records: List[Dict[str, Any]],
     verified_sales_available: bool,
     total_active_listings: int,
+    rapid_window_totals: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """
-    Aggregate Zik Analytics style metrics for 7, 15, 30, and 90 day windows.
-    When Marketplace Insights is unavailable, verified_sold_items & verified_revenue_usd stay None
-    (never fabricated), while real Browse active catalog metrics & getItem lifetime qty remain accurate.
+    Aggregate Zik Analytics style metrics for 7, 15, 30, 60, and 90 day windows.
+    Uses Marketplace Insights or RapidAPI sold-history when available; never fabricates numbers.
     """
     now_dt = datetime.now(timezone.utc)
     prices = [float(p.get("price_usd") or 0.0) for p in listings if p.get("price_usd") is not None]
@@ -66,14 +71,26 @@ def build_competitor_windows(
     price_by_id = {str(p.get("ebay_item_id", "")): float(p.get("price_usd") or 0.0) for p in listings}
 
     windows: Dict[str, Dict[str, Any]] = {}
-    for days in (7, 15, 30, 90):
+    for days in SALES_WINDOWS:
+        w_str = str(days)
         sold_units: Optional[int] = None
         sold_listings_count: Optional[int] = None
         revenue_usd: Optional[float] = None
         high_velocity_count = 0
         low_velocity_count = 0
 
-        if verified_sales_available:
+        if rapid_window_totals is not None and w_str in rapid_window_totals:
+            rt = rapid_window_totals[w_str]
+            sold_units = int(rt.get("sold_items") or 0)
+            sold_listings_count = int(rt.get("sold_listings") or 0)
+            revenue_usd = float(rt.get("revenue_usd") or 0.0)
+            for p in listings:
+                w_qty = (p.get("sales_by_window") or {}).get(w_str) or 0
+                if int(w_qty) >= 5:
+                    high_velocity_count += 1
+                else:
+                    low_velocity_count += 1
+        elif verified_sales_available:
             sold_units = 0
             sold_listings_count = 0
             rev = 0.0
@@ -102,7 +119,7 @@ def build_competitor_windows(
                 else:
                     low_velocity_count += 1
 
-        windows[str(days)] = {
+        windows[w_str] = {
             "window_days": days,
             "active_listings": total_active_listings,
             "fetched_listings": len(listings),
@@ -164,12 +181,14 @@ async def analyze_competitor_store(
         if has_sold:
             data_sources.append("eBay Browse getItem v1 (Live Sold Qty)")
 
-    # Optionally check Marketplace Insights for 90-day seller sales records (bucketed into 7/15/30/90d)
+    # Optionally check Marketplace Insights for 90-day seller sales records (bucketed into 7/15/30/60/90d)
     insights_records: List[Dict[str, Any]] = []
     verified_sales_map_30d: Dict[str, int] = {}
-    verified_sales_by_window: Dict[str, Dict[str, int]] = {"7": {}, "15": {}, "30": {}, "90": {}}
+    verified_sales_by_window: Dict[str, Dict[str, int]] = {str(w): {} for w in SALES_WINDOWS}
     last_sold_map: Dict[str, str] = {}
     verified_sales_available = False
+    historical_sold_source: Optional[str] = None
+    rapid_window_totals: Optional[Dict[str, Dict[str, Any]]] = None
 
     if get_ebay_runtime_config()["enable_marketplace_insights"]:
         try:
@@ -182,6 +201,7 @@ async def analyze_competitor_store(
                 user_id=user_id,
             )
             verified_sales_available = True
+            historical_sold_source = ins_res["source"]
             data_sources.append(ins_res["source"])
             insights_records = ins_res.get("items", [])
             now_dt = datetime.now(timezone.utc)
@@ -193,12 +213,70 @@ async def analyze_competitor_store(
                     continue
                 if lsd:
                     last_sold_map[sid] = str(lsd)
-                for w in (7, 15, 30, 90):
+                for w in SALES_WINDOWS:
                     if is_within_days(lsd, w, now_dt=now_dt):
                         verified_sales_by_window[str(w)][sid] = qty
             verified_sales_map_30d = verified_sales_by_window["30"]
         except EbayScopeUnavailableError:
             verified_sales_available = False
+
+    rapid_svc = RapidApiSoldService()
+    if not verified_sales_available and rapid_svc.is_configured and items:
+        try:
+            sold_records: List[Dict[str, Any]] = []
+            if query and query.strip():
+                r_res = await rapid_svc.search_sold_items(
+                    query=query.strip(),
+                    category_id=effective_cat,
+                    seller_username=clean_seller,
+                    max_results=200,
+                )
+                sold_records.extend(r_res.get("items") or [])
+            elif rapid_svc.detect_provider() == "realtime_ebay":
+                r_res = await rapid_svc.search_sold_items(
+                    query=None,
+                    category_id=effective_cat,
+                    seller_username=clean_seller,
+                    max_results=200,
+                )
+                sold_records.extend(r_res.get("items") or [])
+            else:
+                # Query top sold store items' titles to match sold records back by legacy item ID
+                seed_items = sorted(
+                    items,
+                    key=lambda x: int(x.get("total_listing_sold_qty") or 0),
+                    reverse=True,
+                )[:2]
+                for s_it in seed_items:
+                    words = [w for w in str(s_it.get("title") or "").split() if len(w) >= 3][:4]
+                    if not words:
+                        continue
+                    r_res = await rapid_svc.search_sold_items(
+                        query=" ".join(words),
+                        category_id=effective_cat,
+                        seller_username=clean_seller,
+                        max_results=100,
+                    )
+                    sold_records.extend(r_res.get("items") or [])
+
+            if sold_records:
+                agg = aggregate_sold_records_to_windows(
+                    sold_records=sold_records,
+                    active_listings=items,
+                    seller_username=clean_seller,
+                    windows=SALES_WINDOWS,
+                )
+                verified_sales_available = True
+                historical_sold_source = f"RapidAPI ({rapid_svc.cfg['host']})"
+                data_sources.append(historical_sold_source)
+                rapid_window_totals = agg["window_totals"]
+                last_sold_map.update(agg["by_item_last_sold"])
+                for eid, win_map in agg["by_item_window"].items():
+                    for w_str, qty in win_map.items():
+                        verified_sales_by_window[w_str][eid] = int(qty)
+                verified_sales_map_30d = verified_sales_by_window["30"]
+        except RapidApiSoldError:
+            pass
 
     enriched_out = enrich_product_list(
         items=items,
@@ -212,9 +290,12 @@ async def analyze_competitor_store(
     for prod in enriched_items:
         eid = str(prod.get("ebay_item_id") or "")
         prod["last_sold_date"] = last_sold_map.get(eid)
+        if historical_sold_source and eid in verified_sales_map_30d:
+            prod["sales_data_source"] = historical_sold_source
+            prod["sales_data_status"] = f"Live ({historical_sold_source})"
         prod["sales_by_window"] = {
-            w: (verified_sales_by_window[w].get(eid) if verified_sales_available else None)
-            for w in ("7", "15", "30", "90")
+            str(w): (verified_sales_by_window[str(w)].get(eid) if verified_sales_available else None)
+            for w in SALES_WINDOWS
         }
 
     # Private Label annotation & optional exclusion + transparent getItem velocity & snapshot delta
@@ -225,7 +306,7 @@ async def analyze_competitor_store(
     annotated_items = apply_sales_velocity_to_list(annotated_items, record_snapshot=True)
 
     # Sort top sellers / top-performing items to the top, lower/0-sale items below
-    w_key = str(window_days if window_days in (7, 15, 30, 90) else 30)
+    w_key = str(window_days if window_days in SALES_WINDOWS else 30)
     annotated_items.sort(
         key=lambda p: (
             (p.get("sales_by_window") or {}).get(w_key)
@@ -245,6 +326,7 @@ async def analyze_competitor_store(
         insights_records=insights_records,
         verified_sales_available=verified_sales_available,
         total_active_listings=total_active,
+        rapid_window_totals=rapid_window_totals,
     )
 
     cat_label = resolve_category_label(category_id, subcategory_id) if (category_id or subcategory_id) else "All Store Categories"
@@ -253,6 +335,8 @@ async def analyze_competitor_store(
         "category_label": cat_label,
         "selected_window_days": int(w_key),
         "verified_sales_available": verified_sales_available,
+        "historical_sold_source": historical_sold_source,
+        "rapidapi_configured": rapid_svc.is_configured,
         "private_label_excluded_count": pl_excluded,
         "data_source": " + ".join(data_sources),
         "fetched_at": utc_now_iso(),

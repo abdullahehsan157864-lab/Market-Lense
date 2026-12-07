@@ -19,7 +19,7 @@ import re
 import uuid
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from backend.config import get_ebay_runtime_config
+from backend.config import SALES_WINDOWS, get_ebay_runtime_config
 from backend.database import db_session, row_to_dict, rows_to_dicts, utc_now_iso
 from backend.services.analytics_engine import enrich_product_list
 from backend.services.category_catalog import get_seeds_for_selection, resolve_category_label
@@ -27,6 +27,11 @@ from backend.services.ebay_auth import EbayCredentialsMissingError
 from backend.services.ebay_client import EbayAPIClient, EbayAPIError, EbayScopeUnavailableError
 from backend.services.ebay_marketplace import EbayMarketplaceService
 from backend.services.private_label import annotate_and_filter_private_label
+from backend.services.rapidapi_sold import (
+    RapidApiSoldError,
+    RapidApiSoldService,
+    aggregate_sold_records_to_windows,
+)
 from backend.services.sales_velocity import apply_sales_velocity_to_list
 
 # Kept for backwards compatibility with imports/tests
@@ -190,6 +195,7 @@ def deduplicate_and_filter_products(
     qualified.sort(
         key=lambda p: (
             p.get("verified_sales_30d") if p.get("verified_sales_30d") is not None else -1,
+            1 if (p.get("total_listing_sold_qty") is not None and int(p.get("total_listing_sold_qty")) > 0) else 0,
             p.get("total_listing_sold_qty") if p.get("total_listing_sold_qty") is not None else -1,
             p.get("tracked_delta_qty") if p.get("tracked_delta_qty") is not None else -1,
             float(p.get("opportunity_score") or 0.0),
@@ -251,6 +257,10 @@ async def execute_winning_products_run(
     data_sources_used: Set[str] = set()
 
     insights_enabled = get_ebay_runtime_config()["enable_marketplace_insights"]
+    rapid_svc = RapidApiSoldService()
+    rapid_sales_by_window: Dict[str, Dict[str, int]] = {}
+    rapid_last_sold: Dict[str, str] = {}
+    rapid_source_name: Optional[str] = None
     total_seeds = len(ordered_seeds)
     try:
         for idx, (seed_query, cat_id) in enumerate(ordered_seeds):
@@ -285,7 +295,7 @@ async def execute_winning_products_run(
                 except EbayScopeUnavailableError:
                     verified_sales_available = False
 
-            if strict_30d_sales and not verified_sales_available:
+            if strict_30d_sales and not verified_sales_available and not rapid_svc.is_configured:
                 break
 
             # 2. Fetch active Browse API listings for selected Category/Subcategory
@@ -297,6 +307,34 @@ async def execute_winning_products_run(
                 user_id=user_id,
             )
             data_sources_used.add("eBay Browse API v1")
+
+            # 2B. If Marketplace Insights is disabled, enrich from RapidAPI Completed/Sold History
+            if not insights_enabled and rapid_svc.is_configured and browse_res["items"]:
+                try:
+                    r_sold = await rapid_svc.search_sold_items(
+                        query=seed_query,
+                        category_id=cat_id,
+                        max_results=100,
+                    )
+                    r_items = r_sold.get("items") or []
+                    if r_items:
+                        agg = aggregate_sold_records_to_windows(
+                            sold_records=r_items,
+                            active_listings=browse_res["items"],
+                            windows=SALES_WINDOWS,
+                        )
+                        rapid_source_name = r_sold["source"]
+                        data_sources_used.add(rapid_source_name)
+                        for eid, win_map in agg["by_item_window"].items():
+                            rapid_sales_by_window[eid] = win_map
+                            if int(win_map.get("30") or 0) > 0:
+                                verified_sales_map[eid] = int(win_map["30"])
+                        rapid_last_sold.update(agg["by_item_last_sold"])
+                        if verified_sales_map:
+                            verified_sales_available = True
+                except RapidApiSoldError:
+                    pass
+
             enriched_batch = enrich_product_list(
                 items=browse_res["items"],
                 total_marketplace_matches=browse_res["total_marketplace_matches"],
@@ -307,6 +345,13 @@ async def execute_winning_products_run(
                 eid = prod.get("ebay_item_id")
                 if eid in last_sold_map:
                     prod["last_sold_date"] = last_sold_map[eid]
+                elif eid in rapid_last_sold:
+                    prod["last_sold_date"] = rapid_last_sold[eid]
+                if eid in rapid_sales_by_window:
+                    prod["sales_by_window"] = rapid_sales_by_window[eid]
+                    if rapid_source_name and eid in verified_sales_map:
+                        prod["sales_data_source"] = rapid_source_name
+                        prod["sales_data_status"] = f"Live ({rapid_source_name})"
             collected.extend(enriched_batch["products"])
 
             unique_fresh = deduplicate_and_filter_products(

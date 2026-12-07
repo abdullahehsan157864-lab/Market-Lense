@@ -44,6 +44,42 @@ EBAY_ENABLE_MARKETPLACE_INSIGHTS = os.getenv("EBAY_ENABLE_MARKETPLACE_INSIGHTS",
 EBAY_VERIFICATION_TOKEN = os.getenv("EBAY_VERIFICATION_TOKEN", "").strip()
 EBAY_NOTIFICATION_ENDPOINT = os.getenv("EBAY_NOTIFICATION_ENDPOINT", "").strip()
 
+# Optional RapidAPI eBay Sold History Integration (7 / 15 / 30 / 60 / 90 day real sold dates)
+RAPIDAPI_KEY = os.getenv("RAPIDAPI_KEY", "").strip()
+RAPIDAPI_EBAY_HOST = os.getenv("RAPIDAPI_EBAY_HOST", "ebay-average-selling-price.p.rapidapi.com").strip()
+RAPIDAPI_EBAY_PROVIDER = os.getenv("RAPIDAPI_EBAY_PROVIDER", "auto").strip().lower()
+RAPIDAPI_EBAY_COOKIE = os.getenv("RAPIDAPI_EBAY_COOKIE", "").strip()
+
+SALES_WINDOWS = (7, 15, 30, 60, 90)
+
+
+def get_rapidapi_config() -> Dict[str, str]:
+    """Return current RapidAPI runtime config (respects runtime os.environ updates)."""
+    return {
+        "api_key": os.getenv("RAPIDAPI_KEY", RAPIDAPI_KEY).strip(),
+        "host": os.getenv("RAPIDAPI_EBAY_HOST", RAPIDAPI_EBAY_HOST).strip() or "ebay-average-selling-price.p.rapidapi.com",
+        "provider": os.getenv("RAPIDAPI_EBAY_PROVIDER", RAPIDAPI_EBAY_PROVIDER).strip().lower() or "auto",
+        "cookie": os.getenv("RAPIDAPI_EBAY_COOKIE", RAPIDAPI_EBAY_COOKIE).strip(),
+    }
+
+
+def reload_rapidapi_env(
+    api_key: str,
+    host: str = "ebay-average-selling-price.p.rapidapi.com",
+    provider: str = "auto",
+    cookie: str = "",
+) -> None:
+    """Update RapidAPI globals & os.environ for tests or runtime config."""
+    global RAPIDAPI_KEY, RAPIDAPI_EBAY_HOST, RAPIDAPI_EBAY_PROVIDER, RAPIDAPI_EBAY_COOKIE
+    RAPIDAPI_KEY = api_key.strip()
+    RAPIDAPI_EBAY_HOST = (host or "ebay-average-selling-price.p.rapidapi.com").strip()
+    RAPIDAPI_EBAY_PROVIDER = (provider or "auto").strip().lower()
+    RAPIDAPI_EBAY_COOKIE = cookie.strip()
+    os.environ["RAPIDAPI_KEY"] = RAPIDAPI_KEY
+    os.environ["RAPIDAPI_EBAY_HOST"] = RAPIDAPI_EBAY_HOST
+    os.environ["RAPIDAPI_EBAY_PROVIDER"] = RAPIDAPI_EBAY_PROVIDER
+    os.environ["RAPIDAPI_EBAY_COOKIE"] = RAPIDAPI_EBAY_COOKIE
+
 
 def get_ebay_runtime_config() -> Dict[str, Any]:
     """Return current eBay runtime config (respects runtime os.environ updates)."""

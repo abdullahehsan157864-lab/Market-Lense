@@ -25,6 +25,10 @@ services:
         sync: false
       - key: EBAY_ENABLE_MARKETPLACE_INSIGHTS
         value: "false"
+      - key: RAPIDAPI_KEY
+        sync: false
+      - key: RAPIDAPI_EBAY_HOST
+        value: ebay-average-selling-price.p.rapidapi.com
       - key: CORS_ORIGINS
         sync: false
       - key: DATABASE_URL

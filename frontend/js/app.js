@@ -292,6 +292,24 @@
 
   function renderProductResearchResults(res) {
     $("pr-results-wrap").classList.remove("hidden");
+    const prBanner = $("pr-sold-windows-banner");
+    if (prBanner) {
+      if (res.market_sold_windows) {
+        const mw = res.market_sold_windows;
+        const summaryStr = ["7", "15", "30", "60", "90"]
+          .map((d) => `${d}d: ${mw[d] ? mw[d].sold_items : 0} sold ($${Number(mw[d] ? mw[d].revenue_usd : 0).toLocaleString()})`)
+          .join(" • ");
+        prBanner.className = "alert-banner ok";
+        prBanner.textContent = `Live Sold History (${res.historical_sold_source || "RapidAPI"}): ${summaryStr}`;
+        prBanner.classList.remove("hidden");
+      } else if (!res.rapidapi_configured && !res.historical_sold_source) {
+        prBanner.className = "alert-banner info";
+        prBanner.textContent = "Showing live eBay Browse & getItem Sold Qty. Add RAPIDAPI_KEY in Render Environment (or activate eBay Marketplace Insights) to unlock 7/15/30/60/90d sold-date windows.";
+        prBanner.classList.remove("hidden");
+      } else {
+        prBanner.classList.add("hidden");
+      }
+    }
     $("pr-stat-active").textContent = res.summary.total_active_listings.toLocaleString();
     $("pr-stat-avg").textContent = `$${res.summary.average_price_usd.toFixed(2)}`;
     $("pr-stat-comp").textContent = res.summary.competition_level;
@@ -302,7 +320,11 @@
     const tbody = $("pr-table-body");
     tbody.innerHTML = res.products.map((p, idx) => {
       let salesCell = `<span class="badge neutral">Not exposed</span>`;
-      if (p.verified_sales_30d != null) {
+      if (p.sales_by_window && (p.sales_by_window["30"] != null || p.sales_by_window["90"] != null)) {
+        const w = p.sales_by_window;
+        const winLine = `<div class="meta-text">7d:${w["7"] ?? 0} • 15d:${w["15"] ?? 0} • 60d:${w["60"] ?? 0} • 90d:${w["90"] ?? 0}</div>`;
+        salesCell = `<span class="badge ok">${w["30"] ?? 0} sold (30d)</span>${winLine}`;
+      } else if (p.verified_sales_30d != null) {
         const lifeLine = p.total_listing_sold_qty != null ? `<div class="meta-text">${p.total_listing_sold_qty} total sold</div>` : "";
         salesCell = `<span class="badge ok">${p.verified_sales_30d} sold (30d)</span>${lifeLine}`;
       } else if (p.total_listing_sold_qty != null) {
@@ -416,16 +438,17 @@
     const banner = $("cr-honesty-banner");
     if (res.verified_sales_available) {
       banner.className = "alert-banner ok";
-      banner.textContent = `Verified ${wKey}-day sales & earnings from eBay Marketplace Insights API (checked via lastSoldDate), combined with Browse getItems live sold counts.`;
+      const srcLabel = res.historical_sold_source || "eBay Marketplace Insights API";
+      banner.textContent = `Live ${wKey}-day sales & earnings from ${srcLabel} across 7 / 15 / 30 / 60 / 90d windows, combined with Browse getItems sold counts.`;
     } else {
       banner.className = "alert-banner info";
-      banner.textContent = `Showing 100% live eBay Browse catalog & getItem/getItems real Sold Qty (${Number(win.lifetime_tracked_sold_qty || 0).toLocaleString()} units sold, $${Number(win.lifetime_tracked_revenue_usd || 0).toLocaleString()} total value) — zero estimates. Timeframe-specific ${wKey}d history requires eBay Marketplace Insights API approval.`;
+      banner.textContent = `Showing 100% live eBay Browse catalog & getItem/getItems real Sold Qty (${Number(win.lifetime_tracked_sold_qty || 0).toLocaleString()} units sold, $${Number(win.lifetime_tracked_revenue_usd || 0).toLocaleString()} total value) — zero estimates. For 7/15/30/60/90d sold dates, add RAPIDAPI_KEY in Render Environment (or enable eBay Marketplace Insights).`;
     }
     banner.classList.remove("hidden");
 
     $("cr-results-title").textContent = `Store "${res.seller_username}" — ${(res.products || []).length} Listings (${res.category_label})`;
     $("cr-results-meta").textContent = `Source: ${res.data_source} • Fetched: ${res.fetched_at}`;
-    $("cr-col-window-sold").textContent = res.verified_sales_available ? `Sold (${wKey}d)` : `Insights (${wKey}d)`;
+    $("cr-col-window-sold").textContent = res.verified_sales_available ? `Sold (${wKey}d)` : `Sold (${wKey}d Key Needed)`;
 
     // Re-sort client-side so top-selling live items stay on top
     const sortedProducts = [...(res.products || [])].sort((a, b) => {
@@ -800,7 +823,8 @@
           <div class="breakdown-item"><span>eBay Item ID</span><strong>${esc(p.ebay_item_id)}</strong></div>
           <div class="breakdown-item"><span>Category</span><strong>${esc(p.category_name)} (${esc(p.category_id)})</strong></div>
           <div class="breakdown-item"><span>Current Price</span><strong>$${Number(p.price_usd).toFixed(2)}</strong></div>
-          <div class="breakdown-item"><span>Verified Sales (30d Insights)</span><strong>${p.verified_sales_30d != null ? p.verified_sales_30d : "Requires Insights API"}</strong></div>
+          <div class="breakdown-item"><span>Verified Sales (30d)</span><strong>${p.verified_sales_30d != null ? p.verified_sales_30d : "Requires RAPIDAPI_KEY / Insights"}</strong></div>
+          ${p.sales_by_window ? `<div class="breakdown-item"><span>Timeframe Sales (7/15/30/60/90d)</span><strong>7d:${p.sales_by_window["7"] ?? "-"} • 15d:${p.sales_by_window["15"] ?? "-"} • 30d:${p.sales_by_window["30"] ?? "-"} • 60d:${p.sales_by_window["60"] ?? "-"} • 90d:${p.sales_by_window["90"] ?? "-"}</strong></div>` : ""}
           <div class="breakdown-item"><span>Live Listing Sold Qty (getItem)</span><strong id="modal-sold-qty">${p.total_listing_sold_qty != null ? p.total_listing_sold_qty : "Not exposed"}</strong></div>
           <div class="breakdown-item"><span>Total Sales Value (Live)</span><strong>${p.lifetime_revenue_usd != null ? `$${Number(p.lifetime_revenue_usd).toFixed(2)}` : "N/A"}</strong></div>
           <div class="breakdown-item"><span>Snapshot Tracked Delta</span><strong>${p.tracked_delta_qty != null ? `+${p.tracked_delta_qty} (${p.tracked_delta_days || 0}d)` : "First Snapshot Logged"}</strong></div>

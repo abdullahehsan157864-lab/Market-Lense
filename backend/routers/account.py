@@ -17,6 +17,7 @@ from backend.config import (
     EBAY_TIMEOUT_SECONDS,
     SUBSCRIPTION_PLANS,
     get_ebay_runtime_config,
+    get_rapidapi_config,
     reload_ebay_env,
     reload_ebay_notification_env,
 )
@@ -60,6 +61,7 @@ def _require_admin_config_unlocked() -> None:
 
 def _sanitized_public_api_status() -> Dict[str, Any]:
     raw = EbayOAuthManager().get_status()
+    rapid_cfg = get_rapidapi_config()
     return {
         "configured": bool(raw.get("configured")),
         "environment": raw.get("environment", "production"),
@@ -67,6 +69,8 @@ def _sanitized_public_api_status() -> Dict[str, Any]:
         "browse_api_ready": bool(raw.get("browse_api_ready")),
         "taxonomy_api_ready": bool(raw.get("taxonomy_api_ready")),
         "marketplace_insights_enabled": bool(raw.get("marketplace_insights_enabled")),
+        "rapidapi_sold_configured": bool(rapid_cfg.get("api_key")),
+        "rapidapi_ebay_host": rapid_cfg.get("host"),
     }
 
 
