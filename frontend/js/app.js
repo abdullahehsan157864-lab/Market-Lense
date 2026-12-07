@@ -323,7 +323,8 @@
       if (p.sales_by_window && (p.sales_by_window["30"] != null || p.sales_by_window["90"] != null)) {
         const w = p.sales_by_window;
         const winLine = `<div class="meta-text">7d:${w["7"] ?? 0} • 15d:${w["15"] ?? 0} • 60d:${w["60"] ?? 0} • 90d:${w["90"] ?? 0}</div>`;
-        salesCell = `<span class="badge ok">${w["30"] ?? 0} sold (30d)</span>${winLine}`;
+        const totalLine = p.total_listing_sold_qty != null ? `<div class="meta-text">eBay Total: ${p.total_listing_sold_qty}</div>` : "";
+        salesCell = `<span class="badge ok">${w["30"] ?? 0} sold (30d)</span>${winLine}${totalLine}`;
       } else if (p.verified_sales_30d != null) {
         const lifeLine = p.total_listing_sold_qty != null ? `<div class="meta-text">${p.total_listing_sold_qty} total sold</div>` : "";
         salesCell = `<span class="badge ok">${p.verified_sales_30d} sold (30d)</span>${lifeLine}`;
@@ -440,6 +441,9 @@
       banner.className = "alert-banner ok";
       const srcLabel = res.historical_sold_source || "eBay Marketplace Insights API";
       banner.textContent = `Live ${wKey}-day sales & earnings from ${srcLabel} across 7 / 15 / 30 / 60 / 90d windows, combined with Browse getItems sold counts.`;
+    } else if (res.apify_configured || res.rapidapi_configured) {
+      banner.className = "alert-banner info";
+      banner.textContent = `APIFY_TOKEN is active — showing 100% live eBay Browse catalog & getItem Sold Qty (${Number(win.lifetime_tracked_sold_qty || 0).toLocaleString()} units sold, $${Number(win.lifetime_tracked_revenue_usd || 0).toLocaleString()} total value). No 90d sold transactions matched this store's sampled items.`;
     } else {
       banner.className = "alert-banner info";
       banner.textContent = `Showing 100% live eBay Browse catalog & getItem/getItems real Sold Qty (${Number(win.lifetime_tracked_sold_qty || 0).toLocaleString()} units sold, $${Number(win.lifetime_tracked_revenue_usd || 0).toLocaleString()} total value) — zero estimates. For 7/15/30/60/90d sold dates, add APIFY_TOKEN ($5/mo free, no card) or RAPIDAPI_KEY in Render Environment.`;
@@ -448,7 +452,7 @@
 
     $("cr-results-title").textContent = `Store "${res.seller_username}" — ${(res.products || []).length} Listings (${res.category_label})`;
     $("cr-results-meta").textContent = `Source: ${res.data_source} • Fetched: ${res.fetched_at}`;
-    $("cr-col-window-sold").textContent = res.verified_sales_available ? `Sold (${wKey}d)` : `Sold (${wKey}d Key Needed)`;
+    $("cr-col-window-sold").textContent = res.verified_sales_available ? `Sold (${wKey}d)` : ((res.apify_configured || res.rapidapi_configured) ? `Sold (${wKey}d)` : `Sold (${wKey}d Key Needed)`);
 
     // Re-sort client-side so top-selling live items stay on top
     const sortedProducts = [...(res.products || [])].sort((a, b) => {
@@ -472,7 +476,7 @@
 
     tbody.innerHTML = sortedProducts.map((p, idx) => {
       const wSold = p.sales_by_window ? p.sales_by_window[wKey] : p.verified_sales_30d;
-      let soldBadge = `<span class="badge neutral">Insights Pending</span>`;
+      let soldBadge = `<span class="badge neutral">${(res.apify_configured || res.rapidapi_configured) ? "0 in sample" : "Insights Pending"}</span>`;
       if (wSold != null) {
         soldBadge = `<span class="badge ok">${wSold} verified</span>`;
       } else if (p.tracked_delta_qty != null && p.tracked_delta_qty > 0) {

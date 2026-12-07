@@ -415,6 +415,7 @@ def aggregate_sold_records_to_windows(
                 continue
 
         sale_price = float(rec.get("sale_price") or (price_by_eid.get(matched_eid or "", 0.0)))
+        qty_sold = max(1, int(rec.get("quantity_sold") or 1))
         sold_iso = sold_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
         if matched_eid:
@@ -425,11 +426,17 @@ def aggregate_sold_records_to_windows(
         for w in windows:
             if age_days <= w:
                 wt = window_totals[str(w)]
-                wt["sold_items"] += 1
-                wt["revenue_usd"] += sale_price
+                wt["sold_items"] += qty_sold
+                wt["revenue_usd"] += sale_price * qty_sold
                 if matched_eid:
-                    by_item_window[matched_eid][str(w)] += 1
+                    by_item_window[matched_eid][str(w)] += qty_sold
                     wt["sold_listings_set"].add(matched_eid)
+
+    matched_only_windows = {
+        eid: win_map
+        for eid, win_map in by_item_window.items()
+        if any(int(v) > 0 for v in win_map.values())
+    }
 
     final_totals: Dict[str, Dict[str, Any]] = {}
     for w in windows:
@@ -441,7 +448,7 @@ def aggregate_sold_records_to_windows(
         }
 
     return {
-        "by_item_window": by_item_window,
+        "by_item_window": matched_only_windows,
         "by_item_last_sold": by_item_last_sold,
         "window_totals": final_totals,
     }

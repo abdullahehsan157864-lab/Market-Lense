@@ -71,6 +71,7 @@ class ApifySoldService:
         category_id: Optional[str],
         seller_username: Optional[str],
         max_results: int,
+        item_urls: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         actor_id = (self.cfg.get("actor_id") or "caffein.dev~ebay-sold-listings").replace("/", "~")
         clean_q = (query or "").strip()
@@ -80,6 +81,12 @@ class ApifySoldService:
 
         # URL-based actors (e.g. memo23/ebay-search-scraper-ppe) accept startUrls
         if "memo23" in actor_id or "search-scraper" in actor_id:
+            if item_urls:
+                return {
+                    "startUrls": [{"url": u} for u in item_urls[:20]],
+                    "maxItems": min(max(10, max_results), 100),
+                    "proxyConfiguration": {"useApifyProxy": True},
+                }
             url = f"https://www.ebay.com/sch/i.html?_nkw={quote_plus(clean_q or 'home kitchen')}&LH_Sold=1&LH_Complete=1"
             if clean_cat:
                 url += f"&_sacat={clean_cat.split(',')[0]}"
@@ -91,15 +98,36 @@ class ApifySoldService:
                 "proxyConfiguration": {"useApifyProxy": True},
             }
 
+        # Direct itemUrls mode for caffein.dev~ebay-sold-listings (ideal for Competitor Research items)
+        if item_urls:
+            return {
+                "itemUrls": [u for u in item_urls if u][:20],
+                "ebaySite": "ebay.com",
+                "daysToScrape": 90,
+                "sort": "endedRecently",
+                "includeDescription": False,
+                "proxyConfiguration": {"useApifyProxy": True},
+            }
+
         payload: Dict[str, Any] = {
-            "keywords": [clean_q or (seller_username.strip() if seller_username else "home kitchen")],
-            "site": "ebay.com",
+            "ebaySite": "ebay.com",
+            "daysToScrape": 90,
             "count": min(max(10, max_results), 100),
+            "sort": "endedRecently",
+            "includeDescription": False,
             "proxyConfiguration": {"useApifyProxy": True},
         }
+        if clean_q:
+            payload["keywords"] = [clean_q]
+        elif seller_username:
+            # Do NOT pass seller username as a product keyword; use pure seller store mode
+            payload["seller"] = seller_username.strip()
+        else:
+            payload["keywords"] = ["home kitchen"]
+
         if clean_cat:
             payload["categoryId"] = clean_cat.split(",")[0]
-        if seller_username:
+        if seller_username and clean_q:
             payload["seller"] = seller_username.strip()
         return payload
 
@@ -120,8 +148,22 @@ class ApifySoldService:
             except (TypeError, ValueError):
                 price_val = 0.0
 
-            date_raw = row.get("soldAt") or row.get("dateSold") or row.get("date_sold") or row.get("endedAt")
+            date_raw = (
+                row.get("soldAt")
+                or row.get("soldDate")
+                or row.get("saleDate")
+                or row.get("dateSold")
+                or row.get("date_sold")
+                or row.get("endedAt")
+                or row.get("endedDate")
+            )
             sold_dt = parse_sold_date(str(date_raw) if date_raw else None)
+
+            qty_raw = row.get("quantitySold") or row.get("qtySold") or row.get("quantity")
+            try:
+                qty_val = max(1, int(qty_raw)) if qty_raw is not None else 1
+            except (TypeError, ValueError):
+                qty_val = 1
 
             seller_raw = row.get("seller") or row.get("sellerUsername") or row.get("seller_name")
             if isinstance(seller_raw, dict):
@@ -134,6 +176,7 @@ class ApifySoldService:
                     "legacy_item_id": legacy_id,
                     "title": str(row.get("title") or "").strip(),
                     "sale_price": price_val,
+                    "quantity_sold": qty_val,
                     "sold_at": sold_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if sold_dt else None,
                     "seller_username": seller_name or None,
                     "link": link,
@@ -196,13 +239,14 @@ class ApifySoldService:
         category_id: Optional[str] = None,
         seller_username: Optional[str] = None,
         max_results: int = 80,
+        item_urls: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """Execute Apify eBay Sold Actor synchronously and return normalized sold items."""
         if not self.is_configured:
             raise ApifySoldError("APIFY_TOKEN is not configured.")
 
         actor_id = (self.cfg.get("actor_id") or "caffein.dev~ebay-sold-listings").replace("/", "~")
-        actor_input = self._build_actor_input(query, category_id, seller_username, max_results)
+        actor_input = self._build_actor_input(query, category_id, seller_username, max_results, item_urls=item_urls)
         ckey = _make_cache_key("apify_ebay_sold", {"actor": actor_id, "input": actor_input})
         source_name = f"Apify ({actor_id})"
         raw_items = await self._run_actor_sync(actor_id, actor_input, ckey, source_name)
@@ -221,6 +265,7 @@ async def search_third_party_sold_items(
     seller_username: Optional[str] = None,
     max_results: int = 100,
     for_winning_run: bool = False,
+    item_urls: Optional[List[str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Unified sold-history fallback helper:
@@ -236,11 +281,15 @@ async def search_third_party_sold_items(
                 category_id=category_id,
                 seller_username=seller_username,
                 max_results=max_results,
+                item_urls=item_urls,
             )
             if res.get("items"):
                 return res
         except ApifySoldError:
             pass
+
+    if item_urls:
+        return None
 
     rapid_svc = RapidApiSoldService()
     if rapid_svc.is_configured:

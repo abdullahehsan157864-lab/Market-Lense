@@ -186,6 +186,8 @@ async def search_products(
             market_sold_windows = agg["window_totals"]
             historical_sold_source = (fb_res or {}).get("source") or "Third-Party eBay Sold API"
             data_source = f"{data_source} + {historical_sold_source}"
+            enriched["summary"]["verified_sales_available"] = True
+            enriched["summary"]["total_verified_30d_sales"] = int((market_sold_windows.get("30") or {}).get("sold_items") or 0)
             for p in enriched["products"]:
                 eid = str(p.get("ebay_item_id") or "")
                 win_map = agg["by_item_window"].get(eid)
@@ -194,6 +196,8 @@ async def search_products(
                     p["verified_sales_30d"] = int(win_map.get("30") or 0)
                     p["sales_data_status"] = f"Live ({historical_sold_source})"
                     p["sales_data_source"] = historical_sold_source
+                    if isinstance(p.get("data_provenance"), dict):
+                        p["data_provenance"]["verified_sales_30d"] = f"Live Sold Dates via {historical_sold_source}"
                 if eid in agg["by_item_last_sold"]:
                     p["last_sold_date"] = agg["by_item_last_sold"][eid]
 

@@ -243,6 +243,25 @@ async def analyze_competitor_store(
             for_winning_run=False,
         )
         sold_records = (fb_res or {}).get("items") or []
+
+        # Backup: if pure seller lookup returned 0 records on Apify, check top active item URLs directly
+        if not sold_records and apify_svc.is_configured:
+            top_urls = [
+                str(it.get("item_web_url"))
+                for it in sorted(items, key=lambda x: int(x.get("total_listing_sold_qty") or 0), reverse=True)
+                if it.get("item_web_url")
+            ][:15]
+            if top_urls:
+                fb_res = await search_third_party_sold_items(
+                    query=None,
+                    category_id=effective_cat,
+                    seller_username=clean_seller,
+                    max_results=60,
+                    for_winning_run=False,
+                    item_urls=top_urls,
+                )
+                sold_records = (fb_res or {}).get("items") or []
+
         if sold_records:
             agg = aggregate_sold_records_to_windows(
                 sold_records=sold_records,

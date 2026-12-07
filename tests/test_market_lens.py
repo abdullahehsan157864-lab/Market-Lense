@@ -1127,15 +1127,15 @@ class TestMarketLensSuite(unittest.TestCase):
                     "itemId": "888000111222",
                     "title": "Digital Meat Thermometer Instant Read",
                     "soldPrice": 15.0,
-                    "soldAt": (now_dt - timedelta(days=40)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "seller": "apify_kitchen_pro",
+                    "saleDate": (now_dt - timedelta(days=40)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "seller": {"username": "apify_kitchen_pro"},
                     "url": "https://www.ebay.com/itm/888000111222",
                 },
                 {
                     "itemId": "888000111222",
                     "title": "Digital Meat Thermometer Instant Read",
                     "soldPrice": 15.0,
-                    "soldAt": (now_dt - timedelta(days=75)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "soldDate": (now_dt - timedelta(days=75)).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "seller": "apify_kitchen_pro",
                     "url": "https://www.ebay.com/itm/888000111222",
                 },
@@ -1161,6 +1161,7 @@ class TestMarketLensSuite(unittest.TestCase):
         self.assertEqual(r_pr.status_code, 200, r_pr.text)
         body = r_pr.json()
         self.assertTrue(body["apify_configured"])
+        self.assertTrue(body["summary"]["verified_sales_available"])
         self.assertIn("Apify", body["historical_sold_source"])
         mw = body["market_sold_windows"]
         self.assertEqual(mw["7"]["sold_items"], 1)
@@ -1168,6 +1169,49 @@ class TestMarketLensSuite(unittest.TestCase):
         self.assertEqual(mw["60"]["sold_items"], 2)
         self.assertEqual(mw["90"]["sold_items"], 3)
         self.assertEqual(mw["90"]["revenue_usd"], 45.0)
+
+        # Also verify Competitor Research uses pure seller/itemUrls mode (never seller username as keyword!)
+        seen_inputs = []
+
+        async def _fake_comp_apify(self_svc, actor_id, actor_input, cache_key, source_name):
+            seen_inputs.append(actor_input)
+            if actor_input.get("itemUrls"):
+                return [
+                    {
+                        "itemId": "888000111222",
+                        "title": "Digital Meat Thermometer Instant Read",
+                        "soldPrice": 15.0,
+                        "saleDate": (now_dt - timedelta(days=4)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "quantitySold": 2,
+                        "url": "https://www.ebay.com/itm/888000111222",
+                    }
+                ]
+            return []
+
+        reload_ebay_env("production", "dummy-id", "dummy-secret", enable_marketplace_insights=False)
+        reload_apify_env("apify_api_dummy_token", "caffein.dev~ebay-sold-listings")
+        try:
+            with (
+                patch("backend.services.ebay_marketplace.EbayMarketplaceService.search_browse", new=_fake_browse),
+                patch("backend.services.ebay_marketplace.EbayMarketplaceService.get_item_detail", new=_fake_get_item),
+                patch("backend.services.apify_sold.ApifySoldService._run_actor_sync", new=_fake_comp_apify),
+            ):
+                r_cr = self.client.post(
+                    "/api/competitor/analyze",
+                    headers=headers,
+                    json={"seller_username": "apify_kitchen_pro", "window_days": 30},
+                )
+        finally:
+            reload_ebay_env("production", "", "", enable_marketplace_insights=False)
+            reload_apify_env("")
+
+        self.assertEqual(r_cr.status_code, 200, r_cr.text)
+        cr_body = r_cr.json()
+        self.assertNotIn("keywords", seen_inputs[0])
+        self.assertEqual(seen_inputs[0].get("seller"), "apify_kitchen_pro")
+        self.assertTrue(cr_body["verified_sales_available"])
+        self.assertEqual(cr_body["windows"]["30"]["verified_sold_items"], 2)
+        self.assertEqual(cr_body["windows"]["30"]["verified_revenue_usd"], 30.0)
 
 
 if __name__ == "__main__":
