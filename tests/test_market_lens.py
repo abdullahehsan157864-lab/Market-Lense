@@ -1213,6 +1213,48 @@ class TestMarketLensSuite(unittest.TestCase):
         self.assertEqual(cr_body["windows"]["30"]["verified_sold_items"], 2)
         self.assertEqual(cr_body["windows"]["30"]["verified_revenue_usd"], 30.0)
 
+        # Verify require_positive_sales drops 0-sale 1-day-old listings in Winning Products
+        zero_vs_real = deduplicate_and_filter_products(
+            candidates=[
+                {"ebay_item_id": "v1|zero1|0", "title": "Brand New 1-Day Unsold Item", "total_listing_sold_qty": 0, "opportunity_score": 90.0},
+                {"ebay_item_id": "v1|zero2|0", "title": "Not Exposed Zero Sales Item", "total_listing_sold_qty": None, "opportunity_score": 85.0},
+                {"ebay_item_id": "v1|sold1|0", "title": "Proven Selling Kitchen Gadget", "total_listing_sold_qty": 12, "opportunity_score": 70.0},
+            ],
+            excluded_ids=set(),
+            min_verified_sales_30d=15,
+            verified_sales_available=False,
+            require_positive_sales=True,
+        )
+        self.assertEqual([x["ebay_item_id"] for x in zero_vs_real], ["v1|sold1|0"])
+
+        # Verify ApifySoldError (e.g. HTTP 402 credit limit) is surfaced honestly in historical_sold_error
+        from backend.services.apify_sold import ApifySoldError
+
+        async def _fake_apify_402(self_svc, actor_id, actor_input, cache_key, source_name):
+            raise ApifySoldError("Apify (caffein.dev~ebay-sold-listings) HTTP 402: Monthly usage hard limit exceeded")
+
+        reload_ebay_env("production", "dummy-id", "dummy-secret", enable_marketplace_insights=False)
+        reload_apify_env("apify_api_dummy_token", "caffein.dev~ebay-sold-listings")
+        try:
+            with (
+                patch("backend.services.ebay_marketplace.EbayMarketplaceService.search_browse", new=_fake_browse),
+                patch("backend.services.ebay_marketplace.EbayMarketplaceService.get_item_detail", new=_fake_get_item),
+                patch("backend.services.apify_sold.ApifySoldService._run_actor_sync", new=_fake_apify_402),
+            ):
+                r_err = self.client.post(
+                    "/api/competitor/analyze",
+                    headers=headers,
+                    json={"seller_username": "apify_kitchen_pro", "window_days": 30},
+                )
+        finally:
+            reload_ebay_env("production", "", "", enable_marketplace_insights=False)
+            reload_apify_env("")
+
+        self.assertEqual(r_err.status_code, 200, r_err.text)
+        err_body = r_err.json()
+        self.assertFalse(err_body["verified_sales_available"])
+        self.assertIn("HTTP 402", err_body["historical_sold_error"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

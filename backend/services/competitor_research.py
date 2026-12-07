@@ -188,6 +188,7 @@ async def analyze_competitor_store(
     last_sold_map: Dict[str, str] = {}
     verified_sales_available = False
     historical_sold_source: Optional[str] = None
+    historical_sold_error: Optional[str] = None
     rapid_window_totals: Optional[Dict[str, Dict[str, Any]]] = None
 
     if get_ebay_runtime_config()["enable_marketplace_insights"]:
@@ -243,9 +244,11 @@ async def analyze_competitor_store(
             for_winning_run=False,
         )
         sold_records = (fb_res or {}).get("items") or []
+        if (fb_res or {}).get("error"):
+            historical_sold_error = (fb_res or {})["error"]
 
-        # Backup: if pure seller lookup returned 0 records on Apify, check top active item URLs directly
-        if not sold_records and apify_svc.is_configured:
+        # Backup: if pure seller lookup returned 0 records on Apify (without an explicit credit/API error), check top active item URLs directly
+        if not sold_records and not historical_sold_error and apify_svc.is_configured:
             top_urls = [
                 str(it.get("item_web_url"))
                 for it in sorted(items, key=lambda x: int(x.get("total_listing_sold_qty") or 0), reverse=True)
@@ -261,6 +264,8 @@ async def analyze_competitor_store(
                     item_urls=top_urls,
                 )
                 sold_records = (fb_res or {}).get("items") or []
+                if (fb_res or {}).get("error"):
+                    historical_sold_error = (fb_res or {})["error"]
 
         if sold_records:
             agg = aggregate_sold_records_to_windows(
@@ -269,6 +274,32 @@ async def analyze_competitor_store(
                 seller_username=clean_seller,
                 windows=SALES_WINDOWS,
             )
+            # If seller mode returned ended records that did not overlap active catalog, try itemUrls backup once
+            if int((agg["window_totals"].get("90") or {}).get("sold_items") or 0) == 0 and apify_svc.is_configured:
+                top_urls = [
+                    str(it.get("item_web_url"))
+                    for it in sorted(items, key=lambda x: int(x.get("total_listing_sold_qty") or 0), reverse=True)
+                    if it.get("item_web_url")
+                ][:15]
+                if top_urls:
+                    fb_res2 = await search_third_party_sold_items(
+                        query=None,
+                        category_id=effective_cat,
+                        seller_username=clean_seller,
+                        max_results=60,
+                        for_winning_run=False,
+                        item_urls=top_urls,
+                    )
+                    if (fb_res2 or {}).get("items"):
+                        agg = aggregate_sold_records_to_windows(
+                            sold_records=(fb_res2 or {})["items"],
+                            active_listings=items,
+                            seller_username=clean_seller,
+                            windows=SALES_WINDOWS,
+                        )
+                    elif (fb_res2 or {}).get("error"):
+                        historical_sold_error = (fb_res2 or {})["error"]
+
             verified_sales_available = True
             historical_sold_source = (fb_res or {}).get("source") or "Third-Party eBay Sold API"
             data_sources.append(historical_sold_source)
@@ -337,6 +368,7 @@ async def analyze_competitor_store(
         "selected_window_days": int(w_key),
         "verified_sales_available": verified_sales_available,
         "historical_sold_source": historical_sold_source,
+        "historical_sold_error": historical_sold_error,
         "apify_configured": apify_svc.is_configured,
         "rapidapi_configured": rapid_svc.is_configured,
         "private_label_excluded_count": pl_excluded,

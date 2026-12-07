@@ -154,6 +154,7 @@ def deduplicate_and_filter_products(
     exclude_private_label: bool = True,
     excluded_fingerprints: Optional[Set[str]] = None,
     strict_30d_sales: bool = False,
+    require_positive_sales: bool = False,
 ) -> List[Dict[str, Any]]:
     """
     Pure, testable deduplication, history/saved exclusion, private-label exclusion, and 30d ranking pipeline.
@@ -161,6 +162,8 @@ def deduplicate_and_filter_products(
     - Excludes IDs already shown in previous searches OR saved by this user.
     - Excludes Private Label listings when exclude_private_label is True.
     - When verified_sales_available is True, strictly enforces verified_sales_30d >= min_verified_sales_30d.
+    - When require_positive_sales is True (and verified_sales_available is False), drops 0-sale listings so
+      brand-new 1-day-old unsold items never appear as Winning Products.
     - When strict_30d_sales is True and verified_sales_available is False, returns [] rather than returning unverified items.
     """
     if strict_30d_sales and not verified_sales_available:
@@ -186,6 +189,12 @@ def deduplicate_and_filter_products(
         if verified_sales_available:
             v_sales = item.get("verified_sales_30d")
             if v_sales is None or int(v_sales) < min_verified_sales_30d:
+                continue
+        elif require_positive_sales:
+            lt_sold = int(item.get("total_listing_sold_qty") or 0)
+            delta_sold = int(item.get("tracked_delta_qty") or 0)
+            v_sold = int(item.get("verified_sales_30d") or 0)
+            if lt_sold <= 0 and delta_sold <= 0 and v_sold <= 0:
                 continue
 
         seen_ids.add(eid)
@@ -262,6 +271,7 @@ async def execute_winning_products_run(
     rapid_sales_by_window: Dict[str, Dict[str, int]] = {}
     rapid_last_sold: Dict[str, str] = {}
     rapid_source_name: Optional[str] = None
+    third_party_error: Optional[str] = None
     total_seeds = len(ordered_seeds)
     try:
         for idx, (seed_query, cat_id) in enumerate(ordered_seeds):
@@ -304,7 +314,7 @@ async def execute_winning_products_run(
                 query=seed_query,
                 category_id=cat_id,
                 condition="NEW",
-                limit=25,
+                limit=40,
                 user_id=user_id,
             )
             data_sources_used.add("eBay Browse API v1")
@@ -317,6 +327,8 @@ async def execute_winning_products_run(
                     max_results=80,
                     for_winning_run=True,
                 )
+                if (r_sold or {}).get("error"):
+                    third_party_error = (r_sold or {})["error"]
                 r_items = (r_sold or {}).get("items") or []
                 if r_items:
                     agg = aggregate_sold_records_to_windows(
@@ -398,6 +410,7 @@ async def execute_winning_products_run(
             exclude_private_label=exclude_private_label,
             excluded_fingerprints=excluded_fps,
             strict_30d_sales=strict_30d_sales,
+            require_positive_sales=True,
         )
         final_products = apply_sales_velocity_to_list(final_products, record_snapshot=True)
 
@@ -416,21 +429,25 @@ async def execute_winning_products_run(
         source_str = " + ".join(sorted(data_sources_used)) or "eBay Browse API v1"
         pl_label = "Private Label excluded" if exclude_private_label else "All brands included"
         if strict_30d_sales and not verified_sales_available:
-            note_msg = (
-                f"Strict 30-day >= {min_verified_sales_30d} sales mode is enabled, but eBay Marketplace Insights API "
-                "approval (`buy.marketplace.insights`) is not active on this developer key. "
-                "Lifetime sold quantity from Browse getItem cannot verify last-30-days velocity, so 0 unverified items were returned."
-            )
+            if third_party_error:
+                note_msg = (
+                    f"Strict 30-day >= {min_verified_sales_30d} sales mode could not fetch sold dates because the third-party API returned an error: {third_party_error}. "
+                    "0 unverified items were returned."
+                )
+            else:
+                note_msg = (
+                    f"Strict 30-day >= {min_verified_sales_30d} sales mode is enabled, and no active listings matched >= {min_verified_sales_30d} verified 30d sales "
+                    "(eBay Marketplace Insights API requires partner approval; Apify/RapidAPI returned no qualifying 30d matches)."
+                )
         elif verified_sales_available:
             note_msg = (
                 f"Discovered {len(final_products)} fresh {category_label} products with >= {min_verified_sales_30d} "
                 f"verified sales in the last 30 days ({pl_label})."
             )
         else:
+            err_suffix = f" (Third-party sold API notice: {third_party_error})" if third_party_error else ""
             note_msg = (
-                f"Discovered {len(final_products)} fresh {category_label} products ({pl_label}; excluded all saved/seen items). "
-                "Last-30-days verified sales are marked Unavailable (requires eBay Marketplace Insights approval; "
-                "getItem Lifetime Sold is shown separately where exposed)."
+                f"Filtered to {len(final_products)} proven {category_label} products with real live eBay getItem sales > 0 ({pl_label}; excluded all 0-sale new listings and saved/seen items).{err_suffix}"
             )
 
         _update_run_progress(

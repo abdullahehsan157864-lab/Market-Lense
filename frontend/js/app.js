@@ -302,6 +302,10 @@
         prBanner.className = "alert-banner ok";
         prBanner.textContent = `Live Sold History (${res.historical_sold_source || "RapidAPI"}): ${summaryStr}`;
         prBanner.classList.remove("hidden");
+      } else if (res.historical_sold_error) {
+        prBanner.className = "alert-banner warn";
+        prBanner.textContent = `Sold-date API limit/error (${res.historical_sold_error}) — showing live eBay Browse & getItem Sold Qty.`;
+        prBanner.classList.remove("hidden");
       } else if (!res.apify_configured && !res.rapidapi_configured && !res.historical_sold_source) {
         prBanner.className = "alert-banner info";
         prBanner.textContent = "Showing live eBay Browse & getItem Sold Qty. Add APIFY_TOKEN ($5/mo free, no card) or RAPIDAPI_KEY in Render Environment to unlock 7/15/30/60/90d sold-date windows.";
@@ -441,6 +445,9 @@
       banner.className = "alert-banner ok";
       const srcLabel = res.historical_sold_source || "eBay Marketplace Insights API";
       banner.textContent = `Live ${wKey}-day sales & earnings from ${srcLabel} across 7 / 15 / 30 / 60 / 90d windows, combined with Browse getItems sold counts.`;
+    } else if (res.historical_sold_error) {
+      banner.className = "alert-banner warn";
+      banner.textContent = `Third-party sold API paused/error: ${res.historical_sold_error}. Showing live eBay Browse & getItem Sold Qty (${Number(win.lifetime_tracked_sold_qty || 0).toLocaleString()} units sold, $${Number(win.lifetime_tracked_revenue_usd || 0).toLocaleString()} total value).`;
     } else if (res.apify_configured || res.rapidapi_configured) {
       banner.className = "alert-banner info";
       banner.textContent = `APIFY_TOKEN is active — showing 100% live eBay Browse catalog & getItem Sold Qty (${Number(win.lifetime_tracked_sold_qty || 0).toLocaleString()} units sold, $${Number(win.lifetime_tracked_revenue_usd || 0).toLocaleString()} total value). No 90d sold transactions matched this store's sampled items.`;
@@ -476,7 +483,7 @@
 
     tbody.innerHTML = sortedProducts.map((p, idx) => {
       const wSold = p.sales_by_window ? p.sales_by_window[wKey] : p.verified_sales_30d;
-      let soldBadge = `<span class="badge neutral">${(res.apify_configured || res.rapidapi_configured) ? "0 in sample" : "Insights Pending"}</span>`;
+      let soldBadge = `<span class="badge neutral">${res.historical_sold_error ? "API Limit" : (res.verified_sales_available ? "0 in 100-sample" : ((res.apify_configured || res.rapidapi_configured) ? "See Total →" : "Insights Pending"))}</span>`;
       if (wSold != null) {
         soldBadge = `<span class="badge ok">${wSold} verified</span>`;
       } else if (p.tracked_delta_qty != null && p.tracked_delta_qty > 0) {
@@ -776,7 +783,7 @@
           </div>
           <div class="product-card-metrics">
             <div class="metric-kv"><span>Price</span><strong>$${Number(p.price_usd).toFixed(2)}</strong></div>
-            <div class="metric-kv"><span>30d Verified (Insights)</span><strong>${p.verified_sales_30d != null ? `${p.verified_sales_30d} sold` : "Insights Pending"}</strong></div>
+            <div class="metric-kv"><span>30d / 90d Sold</span><strong>${p.sales_by_window ? `${p.sales_by_window["30"] ?? 0} (30d) • ${p.sales_by_window["90"] ?? 0} (90d)` : (p.verified_sales_30d != null ? `${p.verified_sales_30d} (30d)` : "Pending API")}</strong></div>
             <div class="metric-kv"><span>Live Sold (getItem)</span><strong>${p.total_listing_sold_qty != null ? p.total_listing_sold_qty : "Not exposed"}</strong></div>
             <div class="metric-kv"><span>Competition</span><strong>${esc(p.competition_level || "-")}</strong></div>
             <div class="metric-kv"><span>Total Sales Value</span><strong>${p.estimated_monthly_revenue != null ? "$" + Number(p.estimated_monthly_revenue).toFixed(0) : (p.lifetime_revenue_usd != null ? "$" + Number(p.lifetime_revenue_usd).toFixed(0) : "N/A")}</strong></div>

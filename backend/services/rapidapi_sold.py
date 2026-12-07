@@ -111,7 +111,7 @@ def _read_cache(cache_key: str) -> Optional[Dict[str, Any]]:
     return None
 
 
-def _write_cache(cache_key: str, payload: Dict[str, Any], source_name: str, ttl_seconds: int = API_CACHE_TTL_SECONDS) -> None:
+def _write_cache(cache_key: str, payload: Dict[str, Any], source_name: str, ttl_seconds: int = 21600) -> None:
     try:
         with db_session() as conn:
             conn.execute(
@@ -183,7 +183,7 @@ class RapidApiSoldService:
 
     def detect_provider(self) -> str:
         prov = (self.cfg.get("provider") or "auto").lower()
-        if prov in ("ebay_avg_price", "realtime_ebay"):
+        if prov in ("ebay_avg_price", "realtime_ebay", "mahmudul"):
             return prov
         host = (self.cfg.get("host") or "").lower()
         if "real-time-ebay" in host or "realtime-ebay" in host:
@@ -215,11 +215,15 @@ class RapidApiSoldService:
                 )
 
         t0 = time.time()
-        async with httpx.AsyncClient(timeout=EBAY_TIMEOUT_SECONDS) as client:
-            if method.upper() == "POST":
-                resp = await client.post(url, headers=headers, json=json_body or {})
-            else:
-                resp = await client.get(url, headers=headers, params=params or {})
+        try:
+            async with httpx.AsyncClient(timeout=EBAY_TIMEOUT_SECONDS) as client:
+                if method.upper() == "POST":
+                    resp = await client.post(url, headers=headers, json=json_body or {})
+                else:
+                    resp = await client.get(url, headers=headers, params=params or {})
+        except httpx.HTTPError as exc:
+            _log_rapidapi_call(source_name, url, None, int((time.time() - t0) * 1000), cache_hit=False, error_message=str(exc)[:200])
+            raise RapidApiSoldError(f"{source_name} network/timeout error: {exc}") from exc
         latency_ms = int((time.time() - t0) * 1000)
 
         if resp.status_code != 200:
@@ -300,7 +304,34 @@ class RapidApiSoldService:
         # Clamp allowed sizes for findCompletedItems (25, 50, 100, 200)
         allowed_max = 200 if max_results >= 150 else (100 if max_results >= 75 else (50 if max_results >= 35 else 25))
 
-        if provider == "realtime_ebay":
+        if provider == "mahmudul":
+            from urllib.parse import quote_plus
+
+            url = f"https://{host}/search"
+            search_q = clean_q or ""
+            ebay_sold_url = f"https://www.ebay.com/sch/i.html?_nkw={quote_plus(search_q)}&LH_Sold=1&LH_Complete=1"
+            if clean_cat:
+                ebay_sold_url += f"&_sacat={clean_cat.split(',')[0]}"
+            if seller_username:
+                ebay_sold_url += f"&_ssn={quote_plus(seller_username.strip())}"
+            params_m: Dict[str, Any] = {"query": ebay_sold_url, "tld": "com", "page": "1"}
+            ckey = _make_cache_key("rapidapi_mahmudul_sold", params_m)
+            payload = await self._post_or_get(
+                "GET",
+                url,
+                headers=headers,
+                params=params_m,
+                cache_key=ckey,
+                source_name=f"RapidAPI ({host})",
+            )
+            raw_list = (
+                (payload.get("data") or {}).get("items")
+                or payload.get("results")
+                or payload.get("items")
+                or payload.get("products")
+                or []
+            )
+        elif provider == "realtime_ebay":
             url = f"https://{host}/search"
             params: Dict[str, Any] = {
                 "q": clean_q or "kitchen",
@@ -313,15 +344,45 @@ class RapidApiSoldService:
             if self.cfg.get("cookie"):
                 params["cookie"] = self.cfg["cookie"]
             ckey = _make_cache_key("rapidapi_rt_sold", params)
-            payload = await self._post_or_get(
-                "GET",
-                url,
-                headers=headers,
-                params=params,
-                cache_key=ckey,
-                source_name=f"RapidAPI ({host})",
-            )
-            raw_list = (payload.get("data") or {}).get("items") or payload.get("items") or payload.get("products") or []
+            try:
+                payload = await self._post_or_get(
+                    "GET",
+                    url,
+                    headers=headers,
+                    params=params,
+                    cache_key=ckey,
+                    source_name=f"RapidAPI ({host})",
+                )
+                raw_list = (payload.get("data") or {}).get("items") or payload.get("items") or payload.get("products") or []
+            except RapidApiSoldError:
+                raw_list = []
+
+            # Auto-fallback to mahmudulhasandev query-URL schema if q/show_only returned empty/400
+            if not raw_list:
+                from urllib.parse import quote_plus
+
+                ebay_sold_url = f"https://www.ebay.com/sch/i.html?_nkw={quote_plus(clean_q or '')}&LH_Sold=1&LH_Complete=1"
+                if clean_cat:
+                    ebay_sold_url += f"&_sacat={clean_cat.split(',')[0]}"
+                if seller_username:
+                    ebay_sold_url += f"&_ssn={quote_plus(seller_username.strip())}"
+                params_m2: Dict[str, Any] = {"query": ebay_sold_url, "tld": "com", "page": "1"}
+                ckey2 = _make_cache_key("rapidapi_mahmudul_sold", params_m2)
+                payload2 = await self._post_or_get(
+                    "GET",
+                    url,
+                    headers=headers,
+                    params=params_m2,
+                    cache_key=ckey2,
+                    source_name=f"RapidAPI ({host})",
+                )
+                raw_list = (
+                    (payload2.get("data") or {}).get("items")
+                    or payload2.get("results")
+                    or payload2.get("items")
+                    or payload2.get("products")
+                    or []
+                )
         else:
             url = f"https://{host}/findCompletedItems"
             body: Dict[str, Any] = {

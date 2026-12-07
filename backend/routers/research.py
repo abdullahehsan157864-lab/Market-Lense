@@ -169,6 +169,7 @@ async def search_products(
     apify_svc = ApifySoldService()
     rapid_svc = RapidApiSoldService()
     historical_sold_source: Optional[str] = "eBay Marketplace Insights v1_beta" if verified_sales_map else None
+    historical_sold_error: Optional[str] = None
     if not verified_sales_map and (apify_svc.is_configured or rapid_svc.is_configured) and enriched["products"]:
         fb_res = await search_third_party_sold_items(
             query=req.query.strip(),
@@ -176,6 +177,8 @@ async def search_products(
             max_results=200,
             for_winning_run=False,
         )
+        if (fb_res or {}).get("error"):
+            historical_sold_error = (fb_res or {})["error"]
         r_items = (fb_res or {}).get("items") or []
         if r_items:
             agg = aggregate_sold_records_to_windows(
@@ -283,6 +286,7 @@ async def search_products(
         "fetched_at": now,
         "excluded_non_home_kitchen": browse_res["excluded_non_home_kitchen"],
         "historical_sold_source": historical_sold_source,
+        "historical_sold_error": historical_sold_error,
         "apify_configured": apify_svc.is_configured,
         "rapidapi_configured": rapid_svc.is_configured,
         "market_sold_windows": market_sold_windows,

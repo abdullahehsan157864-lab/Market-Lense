@@ -202,8 +202,12 @@ class ApifySoldService:
             "Content-Type": "application/json",
         }
         t0 = time.time()
-        async with httpx.AsyncClient(timeout=APIFY_TIMEOUT_SECONDS) as client:
-            resp = await client.post(url, headers=headers, json=actor_input)
+        try:
+            async with httpx.AsyncClient(timeout=APIFY_TIMEOUT_SECONDS) as client:
+                resp = await client.post(url, headers=headers, json=actor_input)
+        except httpx.HTTPError as exc:
+            _log_apify_call(source_name, url, None, int((time.time() - t0) * 1000), cache_hit=False, error_message=str(exc)[:200])
+            raise ApifySoldError(f"{source_name} network/timeout error: {exc}") from exc
         latency_ms = int((time.time() - t0) * 1000)
 
         if resp.status_code not in (200, 201):
@@ -216,6 +220,8 @@ class ApifySoldService:
 
         _log_apify_call(source_name, url, resp.status_code, latency_ms, cache_hit=False)
         try:
+            # Cache third-party sold calls for 6 hours (21600s) to conserve user credits
+            cache_ttl = max(API_CACHE_TTL_SECONDS, 21600)
             with db_session() as conn:
                 conn.execute(
                     """
@@ -227,7 +233,7 @@ class ApifySoldService:
                         expires_at = excluded.expires_at,
                         created_at = excluded.created_at
                     """,
-                    (cache_key, json.dumps(data), source_name, time.time() + API_CACHE_TTL_SECONDS, utc_now_iso()),
+                    (cache_key, json.dumps(data), source_name, time.time() + cache_ttl, utc_now_iso()),
                 )
         except Exception:
             pass
@@ -271,8 +277,10 @@ async def search_third_party_sold_items(
     Unified sold-history fallback helper:
     1. Try Apify (`APIFY_TOKEN`, $5/mo free with no credit card) when configured.
     2. Else try RapidAPI (`RAPIDAPI_KEY`, guarded by monthly hard limit) when configured.
-    Returns None cleanly if neither is configured or both fail/hit cap.
+    When a provider raises an error (e.g. HTTP 402 usage limit or quota cap), returns {"items": [], "error": "..."}
+    so callers surface the exact API reason instead of silently claiming 0 matches.
     """
+    errors: List[str] = []
     apify_svc = ApifySoldService()
     if apify_svc.is_configured:
         try:
@@ -285,16 +293,16 @@ async def search_third_party_sold_items(
             )
             if res.get("items"):
                 return res
-        except ApifySoldError:
-            pass
+        except ApifySoldError as exc:
+            errors.append(str(exc))
 
     if item_urls:
-        return None
+        return {"items": [], "error": " | ".join(errors)} if errors else None
 
     rapid_svc = RapidApiSoldService()
     if rapid_svc.is_configured:
         if for_winning_run and not rapid_svc.cfg.get("allow_winning_runs"):
-            return None
+            return {"items": [], "error": " | ".join(errors)} if errors else None
         try:
             res = await rapid_svc.search_sold_items(
                 query=query,
@@ -304,7 +312,7 @@ async def search_third_party_sold_items(
             )
             if res.get("items"):
                 return res
-        except RapidApiSoldError:
-            pass
+        except RapidApiSoldError as exc:
+            errors.append(str(exc))
 
-    return None
+    return {"items": [], "error": " | ".join(errors)} if errors else None
