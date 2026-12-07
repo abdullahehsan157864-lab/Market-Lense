@@ -302,9 +302,9 @@
         prBanner.className = "alert-banner ok";
         prBanner.textContent = `Live Sold History (${res.historical_sold_source || "RapidAPI"}): ${summaryStr}`;
         prBanner.classList.remove("hidden");
-      } else if (!res.rapidapi_configured && !res.historical_sold_source) {
+      } else if (!res.apify_configured && !res.rapidapi_configured && !res.historical_sold_source) {
         prBanner.className = "alert-banner info";
-        prBanner.textContent = "Showing live eBay Browse & getItem Sold Qty. Add RAPIDAPI_KEY in Render Environment (or activate eBay Marketplace Insights) to unlock 7/15/30/60/90d sold-date windows.";
+        prBanner.textContent = "Showing live eBay Browse & getItem Sold Qty. Add APIFY_TOKEN ($5/mo free, no card) or RAPIDAPI_KEY in Render Environment to unlock 7/15/30/60/90d sold-date windows.";
         prBanner.classList.remove("hidden");
       } else {
         prBanner.classList.add("hidden");
@@ -442,7 +442,7 @@
       banner.textContent = `Live ${wKey}-day sales & earnings from ${srcLabel} across 7 / 15 / 30 / 60 / 90d windows, combined with Browse getItems sold counts.`;
     } else {
       banner.className = "alert-banner info";
-      banner.textContent = `Showing 100% live eBay Browse catalog & getItem/getItems real Sold Qty (${Number(win.lifetime_tracked_sold_qty || 0).toLocaleString()} units sold, $${Number(win.lifetime_tracked_revenue_usd || 0).toLocaleString()} total value) — zero estimates. For 7/15/30/60/90d sold dates, add RAPIDAPI_KEY in Render Environment (or enable eBay Marketplace Insights).`;
+      banner.textContent = `Showing 100% live eBay Browse catalog & getItem/getItems real Sold Qty (${Number(win.lifetime_tracked_sold_qty || 0).toLocaleString()} units sold, $${Number(win.lifetime_tracked_revenue_usd || 0).toLocaleString()} total value) — zero estimates. For 7/15/30/60/90d sold dates, add APIFY_TOKEN ($5/mo free, no card) or RAPIDAPI_KEY in Render Environment.`;
     }
     banner.classList.remove("hidden");
 

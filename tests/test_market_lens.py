@@ -1078,6 +1078,97 @@ class TestMarketLensSuite(unittest.TestCase):
         finally:
             reload_rapidapi_env("")
 
+    # 18. Apify Sold History Integration (No Credit Card, $5/mo Free Credit) Across 7/15/30/60/90d
+    def test_18_apify_sold_windows_7_15_30_60_90(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        from unittest.mock import patch
+
+        from backend.config import reload_apify_env, reload_ebay_env
+
+        headers = self._register_and_get_headers("apify_tester@marketlens.test", "Apify Tester")
+        now_dt = datetime.now(timezone.utc)
+
+        async def _fake_browse(self_svc, **kwargs):
+            return {
+                "items": [
+                    {
+                        "ebay_item_id": "v1|888000111222|0",
+                        "marketplace_id": "EBAY_US",
+                        "category_id": "20625",
+                        "category_name": "Kitchen, Dining & Bar",
+                        "title": "Digital Meat Thermometer Instant Read",
+                        "item_web_url": "https://www.ebay.com/itm/888000111222",
+                        "price_usd": 15.00,
+                        "shipping_cost_usd": 0.0,
+                        "seller_username": "apify_kitchen_pro",
+                        "seller_feedback_percent": 99.8,
+                        "brand": "Generic",
+                    }
+                ],
+                "total_marketplace_matches": 1,
+                "excluded_non_home_kitchen": 0,
+                "source": "eBay Browse API v1",
+            }
+
+        async def _fake_get_item(self_svc, item_id, user_id=None):
+            return {"ebay_item_id": item_id, "total_listing_sold_qty": 60}
+
+        async def _fake_apify_actor(self_svc, actor_id, actor_input, cache_key, source_name):
+            return [
+                {
+                    "itemId": "888000111222",
+                    "title": "Digital Meat Thermometer Instant Read",
+                    "soldPrice": 15.0,
+                    "soldAt": (now_dt - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "seller": "apify_kitchen_pro",
+                    "url": "https://www.ebay.com/itm/888000111222",
+                },
+                {
+                    "itemId": "888000111222",
+                    "title": "Digital Meat Thermometer Instant Read",
+                    "soldPrice": 15.0,
+                    "soldAt": (now_dt - timedelta(days=40)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "seller": "apify_kitchen_pro",
+                    "url": "https://www.ebay.com/itm/888000111222",
+                },
+                {
+                    "itemId": "888000111222",
+                    "title": "Digital Meat Thermometer Instant Read",
+                    "soldPrice": 15.0,
+                    "soldAt": (now_dt - timedelta(days=75)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "seller": "apify_kitchen_pro",
+                    "url": "https://www.ebay.com/itm/888000111222",
+                },
+            ]
+
+        reload_ebay_env("production", "dummy-id", "dummy-secret", enable_marketplace_insights=False)
+        reload_apify_env("apify_api_dummy_token", "caffein.dev~ebay-sold-listings")
+        try:
+            with (
+                patch("backend.services.ebay_client.EbayAPIClient.search_active_home_kitchen", new=_fake_browse),
+                patch("backend.services.ebay_marketplace.EbayMarketplaceService.get_item_detail", new=_fake_get_item),
+                patch("backend.services.apify_sold.ApifySoldService._run_actor_sync", new=_fake_apify_actor),
+            ):
+                r_pr = self.client.post(
+                    "/api/research/search",
+                    headers=headers,
+                    json={"query": "meat thermometer", "category_id": "20625", "limit": 20},
+                )
+        finally:
+            reload_ebay_env("production", "", "", enable_marketplace_insights=False)
+            reload_apify_env("")
+
+        self.assertEqual(r_pr.status_code, 200, r_pr.text)
+        body = r_pr.json()
+        self.assertTrue(body["apify_configured"])
+        self.assertIn("Apify", body["historical_sold_source"])
+        mw = body["market_sold_windows"]
+        self.assertEqual(mw["7"]["sold_items"], 1)
+        self.assertEqual(mw["30"]["sold_items"], 1)
+        self.assertEqual(mw["60"]["sold_items"], 2)
+        self.assertEqual(mw["90"]["sold_items"], 3)
+        self.assertEqual(mw["90"]["revenue_usd"], 45.0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

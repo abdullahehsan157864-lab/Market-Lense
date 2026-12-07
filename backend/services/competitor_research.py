@@ -15,12 +15,12 @@ from typing import Any, Dict, List, Optional
 from backend.config import SALES_WINDOWS, get_ebay_runtime_config
 from backend.database import utc_now_iso
 from backend.services.analytics_engine import enrich_product_list
+from backend.services.apify_sold import ApifySoldService, search_third_party_sold_items
 from backend.services.category_catalog import resolve_category_label
 from backend.services.ebay_client import EbayScopeUnavailableError
 from backend.services.ebay_marketplace import EbayMarketplaceService, is_within_days
 from backend.services.private_label import annotate_and_filter_private_label
 from backend.services.rapidapi_sold import (
-    RapidApiSoldError,
     RapidApiSoldService,
     aggregate_sold_records_to_windows,
 )
@@ -220,63 +220,45 @@ async def analyze_competitor_store(
         except EbayScopeUnavailableError:
             verified_sales_available = False
 
+    apify_svc = ApifySoldService()
     rapid_svc = RapidApiSoldService()
-    if not verified_sales_available and rapid_svc.is_configured and items:
-        try:
-            sold_records: List[Dict[str, Any]] = []
-            if query and query.strip():
-                r_res = await rapid_svc.search_sold_items(
-                    query=query.strip(),
-                    category_id=effective_cat,
-                    seller_username=clean_seller,
-                    max_results=200,
-                )
-                sold_records.extend(r_res.get("items") or [])
-            elif rapid_svc.detect_provider() == "realtime_ebay":
-                r_res = await rapid_svc.search_sold_items(
-                    query=None,
-                    category_id=effective_cat,
-                    seller_username=clean_seller,
-                    max_results=200,
-                )
-                sold_records.extend(r_res.get("items") or [])
-            else:
-                # Query top sold store items' titles to match sold records back by legacy item ID
-                seed_items = sorted(
-                    items,
-                    key=lambda x: int(x.get("total_listing_sold_qty") or 0),
-                    reverse=True,
-                )[:1]
-                for s_it in seed_items:
-                    words = [w for w in str(s_it.get("title") or "").split() if len(w) >= 3][:4]
-                    if not words:
-                        continue
-                    r_res = await rapid_svc.search_sold_items(
-                        query=" ".join(words),
-                        category_id=effective_cat,
-                        seller_username=clean_seller,
-                        max_results=100,
-                    )
-                    sold_records.extend(r_res.get("items") or [])
+    if not verified_sales_available and (apify_svc.is_configured or rapid_svc.is_configured) and items:
+        q_to_use: Optional[str] = query.strip() if (query and query.strip()) else None
+        if q_to_use is None and not apify_svc.is_configured and rapid_svc.detect_provider() != "realtime_ebay":
+            seed_items = sorted(
+                items,
+                key=lambda x: int(x.get("total_listing_sold_qty") or 0),
+                reverse=True,
+            )[:1]
+            if seed_items:
+                words = [w for w in str(seed_items[0].get("title") or "").split() if len(w) >= 3][:4]
+                if words:
+                    q_to_use = " ".join(words)
 
-            if sold_records:
-                agg = aggregate_sold_records_to_windows(
-                    sold_records=sold_records,
-                    active_listings=items,
-                    seller_username=clean_seller,
-                    windows=SALES_WINDOWS,
-                )
-                verified_sales_available = True
-                historical_sold_source = f"RapidAPI ({rapid_svc.cfg['host']})"
-                data_sources.append(historical_sold_source)
-                rapid_window_totals = agg["window_totals"]
-                last_sold_map.update(agg["by_item_last_sold"])
-                for eid, win_map in agg["by_item_window"].items():
-                    for w_str, qty in win_map.items():
-                        verified_sales_by_window[w_str][eid] = int(qty)
-                verified_sales_map_30d = verified_sales_by_window["30"]
-        except RapidApiSoldError:
-            pass
+        fb_res = await search_third_party_sold_items(
+            query=q_to_use,
+            category_id=effective_cat,
+            seller_username=clean_seller,
+            max_results=100,
+            for_winning_run=False,
+        )
+        sold_records = (fb_res or {}).get("items") or []
+        if sold_records:
+            agg = aggregate_sold_records_to_windows(
+                sold_records=sold_records,
+                active_listings=items,
+                seller_username=clean_seller,
+                windows=SALES_WINDOWS,
+            )
+            verified_sales_available = True
+            historical_sold_source = (fb_res or {}).get("source") or "Third-Party eBay Sold API"
+            data_sources.append(historical_sold_source)
+            rapid_window_totals = agg["window_totals"]
+            last_sold_map.update(agg["by_item_last_sold"])
+            for eid, win_map in agg["by_item_window"].items():
+                for w_str, qty in win_map.items():
+                    verified_sales_by_window[w_str][eid] = int(qty)
+            verified_sales_map_30d = verified_sales_by_window["30"]
 
     enriched_out = enrich_product_list(
         items=items,
@@ -336,6 +318,7 @@ async def analyze_competitor_store(
         "selected_window_days": int(w_key),
         "verified_sales_available": verified_sales_available,
         "historical_sold_source": historical_sold_source,
+        "apify_configured": apify_svc.is_configured,
         "rapidapi_configured": rapid_svc.is_configured,
         "private_label_excluded_count": pl_excluded,
         "data_source": " + ".join(data_sources),

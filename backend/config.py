@@ -52,7 +52,31 @@ RAPIDAPI_EBAY_COOKIE = os.getenv("RAPIDAPI_EBAY_COOKIE", "").strip()
 RAPIDAPI_MONTHLY_LIMIT = int(os.getenv("RAPIDAPI_MONTHLY_LIMIT", "18"))
 RAPIDAPI_ALLOW_WINNING_RUNS = os.getenv("RAPIDAPI_ALLOW_WINNING_RUNS", "false").strip().lower() == "true"
 
+# Optional Apify eBay Sold History Integration ($5/mo Free Credit, No Card Required)
+APIFY_TOKEN = os.getenv("APIFY_TOKEN", "").strip()
+APIFY_EBAY_ACTOR_ID = os.getenv("APIFY_EBAY_ACTOR_ID", "caffein.dev~ebay-sold-listings").strip()
+
 SALES_WINDOWS = (7, 15, 30, 60, 90)
+
+
+def get_apify_config() -> Dict[str, str]:
+    """Return current Apify runtime config (respects runtime os.environ updates)."""
+    return {
+        "token": os.getenv("APIFY_TOKEN", APIFY_TOKEN).strip(),
+        "actor_id": os.getenv("APIFY_EBAY_ACTOR_ID", APIFY_EBAY_ACTOR_ID).strip() or "caffein.dev~ebay-sold-listings",
+    }
+
+
+def reload_apify_env(
+    token: str,
+    actor_id: str = "caffein.dev~ebay-sold-listings",
+) -> None:
+    """Update Apify globals & os.environ for tests or runtime config."""
+    global APIFY_TOKEN, APIFY_EBAY_ACTOR_ID
+    APIFY_TOKEN = token.strip()
+    APIFY_EBAY_ACTOR_ID = (actor_id or "caffein.dev~ebay-sold-listings").strip()
+    os.environ["APIFY_TOKEN"] = APIFY_TOKEN
+    os.environ["APIFY_EBAY_ACTOR_ID"] = APIFY_EBAY_ACTOR_ID
 
 
 def get_rapidapi_config() -> Dict[str, Any]:
