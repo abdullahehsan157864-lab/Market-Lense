@@ -97,6 +97,11 @@ class _PostgresConnectionAdapter:
         cur.execute(pg_sql, tuple(params) if params else None)
         return cur
 
+    def executemany(self, sql: str, seq_of_params: List[Tuple[Any, ...]]) -> None:
+        pg_sql = _translate_sql_for_postgres(sql)
+        with self._conn.cursor() as cur:
+            cur.executemany(pg_sql, seq_of_params)
+
     def executescript(self, script: str) -> None:
         with self._conn.cursor() as cur:
             cur.execute(script)
@@ -291,6 +296,86 @@ CREATE TABLE IF NOT EXISTS item_sales_snapshots (
     captured_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS saved_suppliers (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    domain TEXT NOT NULL,
+    name TEXT NOT NULL,
+    website_url TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'Home & Kitchen',
+    emails_json TEXT NOT NULL DEFAULT '[]',
+    phone TEXT DEFAULT '',
+    contact_url TEXT DEFAULT '',
+    wholesale_url TEXT DEFAULT '',
+    dispatch_speed TEXT DEFAULT 'Verify via outreach',
+    blind_shipping TEXT DEFAULT 'Ask in outreach email',
+    dropship_friendly TEXT DEFAULT 'Verify wholesale terms',
+    shipping_notes TEXT DEFAULT '',
+    catalog_formats TEXT DEFAULT 'CSV / XLSX',
+    verified_signals_json TEXT NOT NULL DEFAULT '{}',
+    notes TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'discovered',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(user_id, domain),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS supplier_catalog_runs (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    supplier_name TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    total_uploaded_rows INTEGER NOT NULL DEFAULT 0,
+    unique_rows_count INTEGER NOT NULL DEFAULT 0,
+    ebay_matched_count INTEGER NOT NULL DEFAULT 0,
+    profitable_count INTEGER NOT NULL DEFAULT 0,
+    low_comp_winners_count INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'queued',
+    progress_percent INTEGER NOT NULL DEFAULT 0,
+    progress_message TEXT NOT NULL DEFAULT 'Initializing...',
+    error_message TEXT,
+    summary_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    completed_at TEXT,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS supplier_catalog_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL,
+    row_index INTEGER NOT NULL,
+    sku TEXT DEFAULT '',
+    title TEXT NOT NULL,
+    brand TEXT DEFAULT '',
+    upc TEXT DEFAULT '',
+    category_name TEXT DEFAULT '',
+    supplier_cost REAL NOT NULL DEFAULT 0.0,
+    supplier_shipping REAL NOT NULL DEFAULT 0.0,
+    landed_cost REAL NOT NULL DEFAULT 0.0,
+    ebay_item_id TEXT DEFAULT '',
+    ebay_match_title TEXT DEFAULT '',
+    ebay_match_url TEXT DEFAULT '',
+    ebay_image_url TEXT DEFAULT '',
+    ebay_active_listings INTEGER,
+    competition_level TEXT DEFAULT 'Pending',
+    ebay_lowest_price REAL,
+    ebay_median_price REAL,
+    ebay_avg_price REAL,
+    ebay_sold_qty INTEGER,
+    demand_level TEXT DEFAULT 'Pending',
+    recommended_list_price REAL,
+    breakeven_price REAL,
+    estimated_net_profit REAL,
+    profit_margin_pct REAL,
+    roi_pct REAL,
+    opportunity_tier TEXT DEFAULT 'Pending eBay Sync',
+    rank_score REAL NOT NULL DEFAULT -1.0,
+    analyzed_status TEXT NOT NULL DEFAULT 'pending',
+    profit_breakdown_json TEXT NOT NULL DEFAULT '{}',
+    FOREIGN KEY (run_id) REFERENCES supplier_catalog_runs(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_research_user_created ON research_sessions(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_saved_user_created ON saved_products(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_winning_runs_user ON winning_discovery_runs(user_id, created_at DESC);
@@ -298,6 +383,10 @@ CREATE INDEX IF NOT EXISTS idx_winning_history_user_item ON winning_discovery_hi
 CREATE INDEX IF NOT EXISTS idx_api_usage_user_date ON api_usage_logs(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ebay_deletion_processed ON ebay_deletion_logs(processed_at DESC);
 CREATE INDEX IF NOT EXISTS idx_item_snapshots_item_time ON item_sales_snapshots(ebay_item_id, captured_at DESC);
+CREATE INDEX IF NOT EXISTS idx_saved_suppliers_user ON saved_suppliers(user_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_supplier_runs_user ON supplier_catalog_runs(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_supplier_items_rank ON supplier_catalog_items(run_id, rank_score DESC, row_index ASC);
+CREATE INDEX IF NOT EXISTS idx_supplier_items_status ON supplier_catalog_items(run_id, analyzed_status, rank_score DESC);
 """
 
 
@@ -333,6 +422,84 @@ def init_db(db_path: Optional[str] = None) -> None:
             captured_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_item_snapshots_item_time ON item_sales_snapshots(ebay_item_id, captured_at DESC);
+        CREATE TABLE IF NOT EXISTS saved_suppliers (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            domain TEXT NOT NULL,
+            name TEXT NOT NULL,
+            website_url TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'Home & Kitchen',
+            emails_json TEXT NOT NULL DEFAULT '[]',
+            phone TEXT DEFAULT '',
+            contact_url TEXT DEFAULT '',
+            wholesale_url TEXT DEFAULT '',
+            dispatch_speed TEXT DEFAULT 'Verify via outreach',
+            blind_shipping TEXT DEFAULT 'Ask in outreach email',
+            dropship_friendly TEXT DEFAULT 'Verify wholesale terms',
+            shipping_notes TEXT DEFAULT '',
+            catalog_formats TEXT DEFAULT 'CSV / XLSX',
+            verified_signals_json TEXT NOT NULL DEFAULT '{}',
+            notes TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'discovered',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(user_id, domain)
+        );
+        CREATE TABLE IF NOT EXISTS supplier_catalog_runs (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            supplier_name TEXT NOT NULL,
+            file_name TEXT NOT NULL,
+            total_uploaded_rows INTEGER NOT NULL DEFAULT 0,
+            unique_rows_count INTEGER NOT NULL DEFAULT 0,
+            ebay_matched_count INTEGER NOT NULL DEFAULT 0,
+            profitable_count INTEGER NOT NULL DEFAULT 0,
+            low_comp_winners_count INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'queued',
+            progress_percent INTEGER NOT NULL DEFAULT 0,
+            progress_message TEXT NOT NULL DEFAULT 'Initializing...',
+            error_message TEXT,
+            summary_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL,
+            completed_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS supplier_catalog_items (
+            id SERIAL PRIMARY KEY,
+            run_id TEXT NOT NULL,
+            row_index INTEGER NOT NULL,
+            sku TEXT DEFAULT '',
+            title TEXT NOT NULL,
+            brand TEXT DEFAULT '',
+            upc TEXT DEFAULT '',
+            category_name TEXT DEFAULT '',
+            supplier_cost DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+            supplier_shipping DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+            landed_cost DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+            ebay_item_id TEXT DEFAULT '',
+            ebay_match_title TEXT DEFAULT '',
+            ebay_match_url TEXT DEFAULT '',
+            ebay_image_url TEXT DEFAULT '',
+            ebay_active_listings INTEGER,
+            competition_level TEXT DEFAULT 'Pending',
+            ebay_lowest_price DOUBLE PRECISION,
+            ebay_median_price DOUBLE PRECISION,
+            ebay_avg_price DOUBLE PRECISION,
+            ebay_sold_qty INTEGER,
+            demand_level TEXT DEFAULT 'Pending',
+            recommended_list_price DOUBLE PRECISION,
+            breakeven_price DOUBLE PRECISION,
+            estimated_net_profit DOUBLE PRECISION,
+            profit_margin_pct DOUBLE PRECISION,
+            roi_pct DOUBLE PRECISION,
+            opportunity_tier TEXT DEFAULT 'Pending eBay Sync',
+            rank_score DOUBLE PRECISION NOT NULL DEFAULT -1.0,
+            analyzed_status TEXT NOT NULL DEFAULT 'pending',
+            profit_breakdown_json TEXT NOT NULL DEFAULT '{}'
+        );
+        CREATE INDEX IF NOT EXISTS idx_saved_suppliers_user ON saved_suppliers(user_id, updated_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_supplier_runs_user ON supplier_catalog_runs(user_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_supplier_items_rank ON supplier_catalog_items(run_id, rank_score DESC, row_index ASC);
+        CREATE INDEX IF NOT EXISTS idx_supplier_items_status ON supplier_catalog_items(run_id, analyzed_status, rank_score DESC);
         """
         with db_session(db_path) as conn:
             if pg_sql.strip():

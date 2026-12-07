@@ -197,6 +197,9 @@
         <button class="nav-item nav-featured" data-section="winning-products">
           <span class="nav-icon">&#9733;</span><span>100 Winning Products</span>
         </button>
+        <button class="nav-item nav-featured" data-section="supplier-intelligence">
+          <span class="nav-icon">&#128666;</span><span>Supplier Intelligence</span>
+        </button>
         <div class="nav-divider"></div>
         <button class="nav-item" data-section="research-history">
           <span class="nav-icon">&#128337;</span><span>Research History</span>
@@ -747,6 +750,301 @@
           </div>
         </section>
 
+        <!-- 5B. SUPPLIER INTELLIGENCE (3-PART US SUPPLIER & 100K CATALOG SUITE) -->
+        <section id="sec-supplier-intelligence" class="module-section">
+          <div class="card">
+            <div class="winning-hero" style="background:none;padding:0;border:none;box-shadow:none;">
+              <div>
+                <span class="badge info">US Direct Sourcing &bull; Official eBay USA API Sync</span>
+                <h3>Supplier Intelligence &amp; 100k Catalog Analyzer</h3>
+                <p>3-Step Workflow: <strong>1) Find US Dropship Suppliers</strong> (plain/blind shipping, fast US dispatch, zero middlemen) &rarr; <strong>2) Inspect Link &amp; Send Email</strong> &rarr; <strong>3) Upload Catalog (up to 100,000 SKUs)</strong> to rank Low-Competition, High-Demand, Profitable eBay winners with optimal listing prices.</p>
+              </div>
+            </div>
+            <div class="btn-row" style="margin-top:14px;flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm si-subtab active" type="button" data-si-tab="finder">1. Find US Suppliers</button>
+              <button class="btn btn-secondary btn-sm si-subtab" type="button" data-si-tab="inspector">2. Supplier Link &amp; Email</button>
+              <button class="btn btn-secondary btn-sm si-subtab" type="button" data-si-tab="catalog">3. Catalog Analyzer (Up to 100k)</button>
+              <button class="btn btn-ghost btn-sm si-subtab" type="button" data-si-tab="saved">Saved US Suppliers (<span id="si-saved-count">0</span>)</button>
+            </div>
+          </div>
+
+          <!-- PART 1: US SUPPLIER FINDER -->
+          <div id="si-panel-finder" class="si-panel">
+            <div class="card">
+              <div class="card-header">
+                <h3>Part 1 &mdash; Discover New US Dropship Suppliers</h3>
+                <span class="badge ok">Excludes Marketplaces &amp; Previously Seen</span>
+              </div>
+              <form id="si-finder-form" class="form-grid" style="margin-top:10px;">
+                <div class="form-group">
+                  <label for="si-find-category">Category / Niche</label>
+                  <select id="si-find-category">
+                    <option value="Home & Kitchen">Home &amp; Kitchen</option>
+                    <option value="Consumer Electronics">Consumer Electronics</option>
+                    <option value="Health & Beauty">Health &amp; Beauty</option>
+                    <option value="Pet Supplies">Pet Supplies</option>
+                    <option value="Sporting Goods">Sporting Goods</option>
+                    <option value="Toys & Hobbies">Toys &amp; Hobbies</option>
+                    <option value="eBay Motors Parts">eBay Motors Parts</option>
+                    <option value="Business & Office">Business &amp; Office</option>
+                    <option value="All Categories">All Categories (US Direct)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="si-find-keyword">Optional Niche Keyword</label>
+                  <input id="si-find-keyword" type="text" placeholder="e.g. cookware, smart home, dog beds" />
+                </div>
+                <div class="form-group" style="justify-content:center;">
+                  <label class="checkbox-label"><input id="si-find-blind" type="checkbox" checked /> Require Blind / Plain Shipping</label>
+                  <label class="checkbox-label"><input id="si-find-24h" type="checkbox" checked /> Prioritize 24h / Fast US Warehouse</label>
+                </div>
+                <div class="form-group align-end">
+                  <button id="btn-si-find" class="btn btn-primary" type="submit">&#128269; Find New US Suppliers</button>
+                </div>
+              </form>
+              <div id="si-finder-notice" class="alert-banner hidden" style="margin-top:12px;"></div>
+            </div>
+            <div id="si-finder-grid" class="winning-grid" style="grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));"></div>
+          </div>
+
+          <!-- PART 2: SUPPLIER LINK INSPECTOR & EMAIL -->
+          <div id="si-panel-inspector" class="si-panel hidden">
+            <div class="card">
+              <div class="card-header">
+                <h3>Part 2 &mdash; Paste Supplier Website Link &amp; Draft Outreach Email</h3>
+                <span class="badge info">Live Website Policy &amp; Contact Extractor</span>
+              </div>
+              <form id="si-inspect-form" class="form-grid" style="margin-top:10px;">
+                <div class="form-group" style="flex:2 1 320px;">
+                  <label for="si-inspect-url">Supplier Website URL</label>
+                  <input id="si-inspect-url" type="text" placeholder="e.g. https://www.petstoresusa.com" required />
+                </div>
+                <div class="form-group">
+                  <label for="si-inspect-cat">Your eBay Niche</label>
+                  <input id="si-inspect-cat" type="text" value="Home & Kitchen" />
+                </div>
+                <div class="form-group align-end">
+                  <button id="btn-si-inspect" class="btn btn-primary" type="submit">Inspect Website &amp; Emails</button>
+                </div>
+              </form>
+              <div id="si-inspect-error" class="alert-banner error hidden" style="margin-top:12px;"></div>
+            </div>
+
+            <div id="si-inspect-result" class="card hidden">
+              <div class="card-header">
+                <div>
+                  <h3 id="si-insp-name">Supplier Name</h3>
+                  <div id="si-insp-domain" class="meta-text"></div>
+                </div>
+                <div class="btn-row">
+                  <button id="btn-si-save-supplier" class="btn btn-secondary btn-sm" type="button">Save US Supplier</button>
+                  <button id="btn-si-mark-emailed" class="btn btn-primary btn-sm" type="button">Mark Emailed &amp; Save</button>
+                </div>
+              </div>
+              <div class="calc-grid" style="margin-top:12px;">
+                <div class="breakdown-list" id="si-insp-details"></div>
+                <div>
+                  <h4 style="margin-bottom:8px;">Ready-to-Send Catalog &amp; Dropship Request Email</h4>
+                  <div class="form-group">
+                    <label for="si-email-to">Detected Email Recipient</label>
+                    <input id="si-email-to" type="text" placeholder="supplier email (or copy & send via wholesale form)" />
+                  </div>
+                  <div class="form-group" style="margin-top:8px;">
+                    <label for="si-email-subject">Email Subject</label>
+                    <input id="si-email-subject" type="text" />
+                  </div>
+                  <div class="form-group" style="margin-top:8px;">
+                    <label for="si-email-body">Email Body</label>
+                    <textarea id="si-email-body" rows="8" style="width:100%;padding:10px;border-radius:8px;border:1px solid var(--border);background:var(--surface-2);color:var(--text);font-family:inherit;font-size:13px;"></textarea>
+                  </div>
+                  <div class="btn-row" style="margin-top:10px;flex-wrap:wrap;">
+                    <button id="btn-si-copy-email" class="btn btn-secondary btn-sm" type="button">Copy Email</button>
+                    <a id="btn-si-mailto" class="btn btn-primary btn-sm" href="#">Open Mail App</a>
+                    <a id="btn-si-gmail" class="btn btn-ghost btn-sm" href="#" target="_blank" rel="noopener">Open in Gmail</a>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- PART 3: SUPPLIER CATALOG ANALYZER (UP TO 100K SKUS) -->
+          <div id="si-panel-catalog" class="si-panel hidden">
+            <div class="card">
+              <div class="card-header">
+                <h3>Part 3 &mdash; Supplier Catalog Upload &amp; Live eBay Profit Ranking</h3>
+                <div class="btn-row">
+                  <button id="btn-si-sample" class="btn btn-ghost btn-sm" type="button">Load Sample Catalog</button>
+                  <button id="btn-si-download-sample" class="btn btn-secondary btn-sm" type="button">Download Sample CSV</button>
+                </div>
+              </div>
+              <p class="meta-text" style="margin-top:6px;">Upload any supplier <strong>.csv</strong> or <strong>.xlsx</strong> catalog (up to <strong>100,000 products</strong>) or paste rows below. Market Lens matches items against official eBay Browse + getItem live data, calculates exact 2026 fees &amp; break-even prices, tells you the optimal eBay listing price, and floats <strong>Low-Competition + High-Demand + Profitable</strong> winners straight to the top.</p>
+
+              <form id="si-catalog-form" style="margin-top:12px;">
+                <div class="form-grid">
+                  <div class="form-group">
+                    <label for="si-cat-supplier">Supplier Name</label>
+                    <input id="si-cat-supplier" type="text" value="US Direct Wholesale" required />
+                  </div>
+                  <div class="form-group">
+                    <label for="si-cat-file">Upload Catalog (.csv or .xlsx, max 100k rows)</label>
+                    <input id="si-cat-file" type="file" accept=".csv,.xlsx,.xlsm,.txt" />
+                  </div>
+                  <div class="form-group" style="flex:0 1 180px;">
+                    <label for="si-cat-limit">Live eBay Sync Batch</label>
+                    <select id="si-cat-limit">
+                      <option value="25">25 SKUs (Fast ~4s)</option>
+                      <option value="50" selected>50 SKUs (~8s)</option>
+                      <option value="100">100 SKUs (~15s)</option>
+                      <option value="200">200 SKUs (~30s)</option>
+                    </select>
+                  </div>
+                  <div class="form-group align-end">
+                    <button id="btn-si-analyze-cat" class="btn btn-primary" type="submit">&#9733; Upload &amp; Match on eBay</button>
+                  </div>
+                </div>
+                <div class="form-group" style="margin-top:10px;">
+                  <label for="si-cat-paste">Or Paste Catalog Rows Directly (CSV/Tab: Title, Cost, Shipping, SKU)</label>
+                  <textarea id="si-cat-paste" rows="4" placeholder="SKU,Title,Cost,Shipping&#10;US-101,Stainless Steel Garlic Press Rocker Heavy Duty,4.85,1.95" style="width:100%;padding:10px;border-radius:8px;border:1px solid var(--border);background:var(--surface-2);color:var(--text);font-family:monospace;font-size:12px;"></textarea>
+                </div>
+              </form>
+
+              <div id="si-past-runs-row" class="form-row-inline hidden" style="margin-top:12px;">
+                <div class="meta-text">Previous Catalog Scans:</div>
+                <div class="btn-row">
+                  <select id="si-past-runs-select" class="select-inline"></select>
+                  <button id="btn-si-load-run" class="btn btn-secondary btn-sm" type="button">Load Scan</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="si-cat-progress-card" class="card hidden">
+              <div class="progress-header">
+                <strong id="si-cat-progress-msg">Uploading catalog...</strong>
+                <span id="si-cat-progress-pct">0%</span>
+              </div>
+              <div class="progress-track"><div id="si-cat-progress-bar" class="progress-fill" style="width:0%"></div></div>
+            </div>
+
+            <div id="si-cat-notice" class="alert-banner hidden"></div>
+
+            <div id="si-cat-results-wrap" class="hidden">
+              <div class="kpi-grid" style="margin-bottom:14px;">
+                <div class="kpi-card">
+                  <div class="kpi-label">Total Catalog SKUs</div>
+                  <div id="si-kpi-total" class="kpi-value">0</div>
+                  <div class="kpi-sub">Up to 100k supported</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-label">eBay Matched Synced</div>
+                  <div id="si-kpi-synced" class="kpi-value">0</div>
+                  <div class="kpi-sub">Live eBay Browse API</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-label">Profitable Products</div>
+                  <div id="si-kpi-profitable" class="kpi-value" style="color:#10b981;">0</div>
+                  <div class="kpi-sub">Net Profit &gt; $0</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-label">Low-Comp Winners</div>
+                  <div id="si-kpi-lowcomp" class="kpi-value" style="color:#3b82f6;">0</div>
+                  <div class="kpi-sub">&le; 25 Active Competitors</div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-header" style="flex-wrap:wrap;gap:10px;">
+                  <div>
+                    <h3 id="si-cat-title">Ranked Supplier Catalog</h3>
+                    <span id="si-cat-meta" class="meta-text"></span>
+                  </div>
+                  <div class="btn-row" style="flex-wrap:wrap;">
+                    <button id="btn-si-sync-next" class="btn btn-primary btn-sm" type="button">Analyze Next 50 SKUs on eBay</button>
+                    <button id="btn-si-export-csv" class="btn btn-secondary btn-sm" type="button">Export CSV</button>
+                    <button id="btn-si-export-xlsx" class="btn btn-secondary btn-sm" type="button">Export Excel</button>
+                  </div>
+                </div>
+
+                <div class="form-grid" style="margin-top:12px;">
+                  <div class="form-group">
+                    <label for="si-filter-mode">Filter</label>
+                    <select id="si-filter-mode">
+                      <option value="all">All Loaded SKUs</option>
+                      <option value="winners">Profitable Winners Only</option>
+                      <option value="low_comp">Low Competition Winners (&le;25)</option>
+                      <option value="matched">All eBay-Matched SKUs</option>
+                      <option value="unprofitable">Unprofitable SKUs</option>
+                      <option value="pending">Pending eBay Sync</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="si-sort-by">Sort Priority</label>
+                    <select id="si-sort-by">
+                      <option value="rank_desc">Best Rank (Low Comp + High Demand + Profit)</option>
+                      <option value="low_comp">Lowest Competition First</option>
+                      <option value="profit_desc">Highest Net Profit First</option>
+                      <option value="roi_desc">Highest ROI (%) First</option>
+                      <option value="cost_asc">Lowest Supplier Cost First</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="si-search-box">Search SKU / Title / UPC</label>
+                    <input id="si-search-box" type="text" placeholder="Filter catalog items..." />
+                  </div>
+                </div>
+
+                <div class="table-wrap" style="margin-top:12px;">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Tier &amp; Score</th>
+                        <th>Catalog Product</th>
+                        <th>Supplier Cost</th>
+                        <th>List at (eBay Rec.)</th>
+                        <th>Net Profit / ROI</th>
+                        <th>Competition</th>
+                        <th>Demand (Sold)</th>
+                        <th>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody id="si-cat-tbody"></tbody>
+                  </table>
+                </div>
+
+                <div class="pagination-bar" style="margin-top:12px;">
+                  <button id="btn-si-prev" class="btn btn-secondary btn-sm" type="button">&larr; Previous</button>
+                  <span id="si-page-info">Page 1 of 1</span>
+                  <button id="btn-si-next" class="btn btn-secondary btn-sm" type="button">Next &rarr;</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- PART 4: SAVED US SUPPLIERS DB -->
+          <div id="si-panel-saved" class="si-panel hidden">
+            <div class="card">
+              <div class="card-header">
+                <h3>Your Saved US Suppliers Database</h3>
+                <button id="btn-si-refresh-saved" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+              </div>
+              <div class="table-wrap" style="margin-top:10px;">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Supplier</th>
+                      <th>Category</th>
+                      <th>Email / Contact</th>
+                      <th>Blind / Fast Dispatch</th>
+                      <th>Status</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="si-saved-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <!-- 6. RESEARCH HISTORY -->
         <section id="sec-research-history" class="module-section">
           <div class="card">
@@ -897,8 +1195,8 @@
     </div>
   </div>
 
-  <script src="/static/js/api.js?v=20261207f"></script>
-  <script src="/static/js/charts.js?v=20261207f"></script>
-  <script src="/static/js/app.js?v=20261207f"></script>
+  <script src="/static/js/api.js?v=20261207g"></script>
+  <script src="/static/js/charts.js?v=20261207g"></script>
+  <script src="/static/js/app.js?v=20261207g"></script>
 </body>
 </html>

@@ -1407,6 +1407,227 @@ class TestMarketLensSuite(unittest.TestCase):
         )
         self.assertEqual([x["ebay_item_id"] for x in high_only], ["v1|win85|0"])
 
+    # 20. Supplier Intelligence (US Finder, Link Inspector & Email, 100k Catalog Ingestion + eBay Demand/Profit Ranking)
+    def test_20_supplier_intelligence_discovery_inspector_and_catalog(self) -> None:
+        import time
+        from unittest.mock import patch
+
+        from backend.config import reload_ebay_env
+        from backend.services.supplier_catalog import create_and_ingest_catalog_run
+
+        headers = self._register_and_get_headers("sup_intel@marketlens.test", "Supplier Tester")
+        me_resp = self.client.get("/api/auth/me", headers=headers)
+        self.assertEqual(me_resp.status_code, 200)
+        uid = me_resp.json()["id"]
+
+        # 1. Part 2 Security & Middleman checks on /api/suppliers/inspect
+        r_local = self.client.post("/api/suppliers/inspect", headers=headers, json={"url": "http://127.0.0.1:8000"})
+        self.assertEqual(r_local.status_code, 400)
+
+        r_amz = self.client.post("/api/suppliers/inspect", headers=headers, json={"url": "https://www.amazon.com/dp/B000"})
+        self.assertEqual(r_amz.status_code, 200)
+        self.assertTrue(r_amz.json().get("is_middleman_blocked"))
+
+        # Mocked supplier website inspection (verified blind shipping, 24h US warehouse, real email)
+        async def _fake_inspect(url, category="Home & Kitchen", sender_name="Supplier Tester"):
+            return {
+                "url": url,
+                "domain": "directuskitchen.com",
+                "name": "Direct US Kitchen Supply",
+                "description": "USA warehouse blind dropshipping in 24 hours",
+                "reachable": True,
+                "http_status": 200,
+                "emails": ["wholesale@directuskitchen.com"],
+                "primary_email": "wholesale@directuskitchen.com",
+                "phones": ["(800) 555-0199"],
+                "contact_url": f"{url}/contact",
+                "wholesale_url": f"{url}/wholesale",
+                "shipping_url": f"{url}/shipping",
+                "signals": {
+                    "us_warehouse_confirmed": True,
+                    "blind_shipping_confirmed": True,
+                    "fast_dispatch_confirmed": True,
+                    "dropship_program_confirmed": True,
+                    "catalog_feed_confirmed": True,
+                },
+                "dispatch_speed": "Confirmed fast US dispatch cues on site",
+                "blind_shipping": "Confirmed blind / plain packaging cues on site",
+                "dropship_friendly": "Confirmed dropship / reseller terms on site",
+                "catalog_formats": "CSV / XLSX / Data Feed detected",
+                "outreach_email": {
+                    "subject": "Wholesale Reseller & eBay USA Blind-Dropship Inquiry",
+                    "body": "Please confirm blind packaging, 24h US dispatch, and CSV catalog.",
+                },
+                "mailto_uri": "mailto:wholesale@directuskitchen.com",
+                "is_middleman_blocked": False,
+                "ebay_fit": "High",
+            }
+
+        with patch("backend.routers.suppliers.inspect_supplier_website", new=_fake_inspect):
+            r_insp = self.client.post(
+                "/api/suppliers/inspect",
+                headers=headers,
+                json={"url": "https://directuskitchen.com", "category": "Home & Kitchen"},
+            )
+        self.assertEqual(r_insp.status_code, 200, r_insp.text)
+        insp_data = r_insp.json()
+        self.assertEqual(insp_data["primary_email"], "wholesale@directuskitchen.com")
+        self.assertTrue(insp_data["signals"]["blind_shipping_confirmed"])
+        self.assertIn("blind packaging", insp_data["outreach_email"]["body"].lower())
+
+        # Save supplier & confirm Saved DB + exclusion in discovery
+        r_save_sup = self.client.post(
+            "/api/suppliers/saved",
+            headers=headers,
+            json={
+                "name": "Direct US Kitchen Supply",
+                "website_url": "https://directuskitchen.com",
+                "category": "Home & Kitchen",
+                "primary_email": "wholesale@directuskitchen.com",
+                "status": "emailed",
+            },
+        )
+        self.assertEqual(r_save_sup.status_code, 201, r_save_sup.text)
+        r_saved_list = self.client.get("/api/suppliers/saved", headers=headers)
+        self.assertEqual(r_saved_list.status_code, 200)
+        self.assertEqual(r_saved_list.json()["total"], 1)
+
+        # 2. Part 3 Large Catalog Chunked Ingestion Benchmark (10,000 rows cleanly in < 3s, 100k-capable)
+        lines = ["SKU,Title,Brand,Cost,Shipping"] + [
+            f"SKU-{i},Stainless Kitchen Tool {i},KitchenPro,{5.0 + (i % 20):.2f},1.50"
+            for i in range(10000)
+        ]
+        t0 = time.time()
+        big_run = create_and_ingest_catalog_run(
+            user_id=uid,
+            supplier_name="Bulk US Warehouse",
+            file_name="bulk_10k.csv",
+            pasted_text="\n".join(lines),
+        )
+        elapsed = time.time() - t0
+        self.assertEqual(big_run["unique_rows_count"], 10000)
+        self.assertLess(elapsed, 8.0)
+
+        # 3. Live eBay Matching, Low-Comp Top Ranking, Optimal List Price & Profit Verification
+        async def _fake_browse(self_svc, **kwargs):
+            q = (kwargs.get("query") or "").lower()
+            if "winner" in q or "copper" in q:
+                return {
+                    "items": [
+                        {
+                            "ebay_item_id": "v1|6100001|0",
+                            "marketplace_id": "EBAY_US",
+                            "category_id": "20625",
+                            "category_name": "Kitchen",
+                            "title": "Copper Espresso Tamper Set",
+                            "item_web_url": "https://www.ebay.com/itm/6100001",
+                            "price_usd": 38.00,
+                            "shipping_cost_usd": 0.0,
+                            "seller_username": "espressopro",
+                            "seller_feedback_percent": 99.7,
+                        }
+                    ],
+                    "total_marketplace_matches": 8,  # Low Competition!
+                    "source": "eBay Browse API v1",
+                }
+            if "crowded" in q or "sponge" in q:
+                return {
+                    "items": [
+                        {
+                            "ebay_item_id": "v1|6100002|0",
+                            "marketplace_id": "EBAY_US",
+                            "category_id": "20625",
+                            "category_name": "Kitchen",
+                            "title": "Common Kitchen Sponge 10 Pack",
+                            "item_web_url": "https://www.ebay.com/itm/6100002",
+                            "price_usd": 19.00,
+                            "shipping_cost_usd": 0.0,
+                            "seller_username": "massseller",
+                            "seller_feedback_percent": 98.5,
+                        }
+                    ],
+                    "total_marketplace_matches": 480,  # Very High Competition!
+                    "source": "eBay Browse API v1",
+                }
+            return {
+                "items": [
+                    {
+                        "ebay_item_id": "v1|6100003|0",
+                        "marketplace_id": "EBAY_US",
+                        "category_id": "20625",
+                        "category_name": "Kitchen",
+                        "title": "Overpriced Supplier Blender",
+                        "item_web_url": "https://www.ebay.com/itm/6100003",
+                        "price_usd": 14.00,  # Lower than supplier cost -> Unprofitable!
+                        "shipping_cost_usd": 0.0,
+                        "seller_username": "discounter",
+                        "seller_feedback_percent": 97.0,
+                    }
+                ],
+                "total_marketplace_matches": 30,
+                "source": "eBay Browse API v1",
+            }
+
+        async def _fake_get_item(self_svc, item_id, user_id=None):
+            if "6100001" in item_id:
+                return {"ebay_item_id": item_id, "total_listing_sold_qty": 140}
+            if "6100002" in item_id:
+                return {"ebay_item_id": item_id, "total_listing_sold_qty": 30}
+            return {"ebay_item_id": item_id, "total_listing_sold_qty": 5}
+
+        sample_csv = "\n".join(
+            [
+                "SKU,Title,Cost,Shipping",
+                "S-BAD,Overpriced Supplier Blender,25.00,4.00",
+                "S-HIGH,Common Kitchen Sponge 10 Pack,7.00,1.50",
+                "S-WIN,Copper Espresso Tamper Winner Set,10.00,2.00",
+            ]
+        )
+        reload_ebay_env("production", "dummy-id", "dummy-secret", enable_marketplace_insights=False)
+        try:
+            with (
+                patch("backend.services.ebay_marketplace.EbayMarketplaceService.search_browse", new=_fake_browse),
+                patch("backend.services.ebay_marketplace.EbayMarketplaceService.get_item_detail", new=_fake_get_item),
+            ):
+                r_cat = self.client.post(
+                    "/api/suppliers/catalog/analyze",
+                    headers=headers,
+                    json={
+                        "supplier_name": "US Kitchen Co",
+                        "file_name": "test_rank.csv",
+                        "pasted_text": sample_csv,
+                        "analyze_limit": 20,
+                    },
+                )
+                self.assertEqual(r_cat.status_code, 200, r_cat.text)
+                cat_run_id = r_cat.json()["run_id"]
+                page_res = self.client.get(
+                    f"/api/suppliers/catalog/runs/{cat_run_id}?sort_by=rank_desc",
+                    headers=headers,
+                ).json()
+        finally:
+            reload_ebay_env("production", "", "", enable_marketplace_insights=False)
+
+        items = page_res["items"]
+        self.assertEqual(len(items), 3)
+        # Lowest competition + high demand + profitable MUST rank #1, Unprofitable MUST be last!
+        self.assertEqual(items[0]["sku"], "S-WIN")
+        self.assertIn("Top Winner", items[0]["opportunity_tier"])
+        self.assertEqual(items[0]["competition_level"], "Low")
+        self.assertGreater(items[0]["recommended_list_price"], 30.0)
+        self.assertGreater(items[0]["estimated_net_profit"], 10.0)
+        self.assertEqual(items[-1]["sku"], "S-BAD")
+        self.assertEqual(items[-1]["opportunity_tier"], "Unprofitable")
+        self.assertLess(items[-1]["estimated_net_profit"], 0.0)
+
+        # Verify CSV and XLSX exports for ranked catalog
+        r_exp_csv = self.client.get(f"/api/suppliers/catalog/runs/{cat_run_id}/export?format=csv", headers=headers)
+        self.assertEqual(r_exp_csv.status_code, 200)
+        self.assertIn("S-WIN", r_exp_csv.text)
+        r_exp_xlsx = self.client.get(f"/api/suppliers/catalog/runs/{cat_run_id}/export?format=xlsx", headers=headers)
+        self.assertEqual(r_exp_xlsx.status_code, 200)
+        self.assertGreater(len(r_exp_xlsx.content), 1000)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -15,6 +15,13 @@
     currentWinningPage: 1,
     currentWinningProducts: [],
     winningPollTimer: null,
+    supplierDiscovered: [],
+    supplierSeenDomains: [],
+    supplierInspected: null,
+    currentCatalogRunId: null,
+    currentCatalogPage: 1,
+    currentCatalogItems: [],
+    catalogPollTimer: null,
   };
 
   const SECTION_META = {
@@ -23,7 +30,8 @@
     "competitor-research": ["Competitor Research", "Analyze any eBay seller store — active listings, 7d/15d/30d/90d velocity & top performers"],
     "title-builder": ["Title Builder", "SEO-optimized eBay titles grounded in marketplace research (max 80 chars)"],
     "profit-calculator": ["Profit Calculator", "Real-time eBay USA 2026 fee, margin, ROI & break-even calculator"],
-    "winning-products": ["100 Winning Products", "Category & subcategory winning product discovery with 30d velocity & private-label filter"],
+    "winning-products": ["100 Winning Products", "Category & subcategory winning product discovery with 50+ proven sales & private-label filter"],
+    "supplier-intelligence": ["Supplier Intelligence", "Find US blind-shipping suppliers, draft catalog emails & rank up to 100,000 SKUs by eBay demand & profit"],
     "research-history": ["Research History", "Your private, user-isolated research sessions"],
     "saved-products": ["Saved Products", "Your curated shortlist (auto-excluded from future winning runs)"],
     settings: ["Settings", "Theme, default fee schedule & research workspace options"],
@@ -73,6 +81,10 @@
       clearTimeout(state.winningPollTimer);
       state.winningPollTimer = null;
     }
+    if (state.catalogPollTimer) {
+      clearTimeout(state.catalogPollTimer);
+      state.catalogPollTimer = null;
+    }
     state.user = null;
     state.currentResearchSessionId = null;
     state.currentResearchProducts = [];
@@ -81,6 +93,12 @@
     state.currentWinningRunId = null;
     state.currentWinningPage = 1;
     state.currentWinningProducts = [];
+    state.supplierDiscovered = [];
+    state.supplierSeenDomains = [];
+    state.supplierInspected = null;
+    state.currentCatalogRunId = null;
+    state.currentCatalogPage = 1;
+    state.currentCatalogItems = [];
   }
 
   function switchSection(sectionId) {
@@ -99,6 +117,10 @@
 
     if (sectionId === "dashboard") loadDashboard();
     if (sectionId === "winning-products") loadWinningRunsList();
+    if (sectionId === "supplier-intelligence") {
+      loadSavedSuppliers();
+      loadCatalogRunsList();
+    }
     if (sectionId === "research-history") loadHistory();
     if (sectionId === "saved-products") loadSavedProducts();
     if (sectionId === "settings") loadSettings();
@@ -1442,10 +1464,575 @@
       if (e.target.id === "product-modal") $("product-modal").classList.add("hidden");
     });
 
+    initSupplierIntelligenceEvents();
+
     window.addEventListener("ml:unauthorized", () => {
       clearAppState();
       showAuth();
     });
+  }
+
+  // ---- Module 5B: Supplier Intelligence (3-Part US Sourcing & 100k Catalog Suite) ----
+  function switchSupplierTab(tabName) {
+    document.querySelectorAll(".si-subtab").forEach((b) => {
+      const active = b.dataset.siTab === tabName;
+      b.classList.toggle("active", active);
+      b.classList.toggle("btn-primary", active);
+      b.classList.toggle("btn-secondary", !active && tabName !== "saved" && b.dataset.siTab !== "saved");
+    });
+    document.querySelectorAll(".si-panel").forEach((p) => {
+      p.classList.toggle("hidden", p.id !== `si-panel-${tabName}`);
+    });
+    if (tabName === "saved") loadSavedSuppliers();
+    if (tabName === "catalog") loadCatalogRunsList();
+  }
+
+  async function handleFindUsSuppliers(e) {
+    e.preventDefault();
+    const btn = $("btn-si-find");
+    const notice = $("si-finder-notice");
+    btn.disabled = true;
+    btn.textContent = "Scanning US Suppliers...";
+    notice.className = "alert-banner info";
+    notice.textContent = "Discovering & live-inspecting direct US dropship-friendly suppliers (excluding marketplaces)...";
+    notice.classList.remove("hidden");
+
+    try {
+      const res = await MarketLensAPI.post("/api/suppliers/discover", {
+        category: $("si-find-category").value,
+        keyword: $("si-find-keyword").value.trim() || null,
+        exclude_domains: state.supplierSeenDomains,
+        require_blind_shipping: $("si-find-blind").checked,
+        require_fast_24h: $("si-find-24h").checked,
+        max_results: 8,
+      });
+      state.supplierDiscovered = res.suppliers || [];
+      state.supplierDiscovered.forEach((s) => {
+        if (s.domain && !state.supplierSeenDomains.includes(s.domain)) {
+          state.supplierSeenDomains.push(s.domain);
+        }
+      });
+
+      notice.className = "alert-banner ok";
+      notice.textContent = `Discovered & live-checked ${res.total_found} fresh US suppliers for ${res.category}. Click "Inspect & Email" to verify policies & request their catalog CSV/XLSX.`;
+      renderDiscoveredSuppliers(state.supplierDiscovered);
+    } catch (err) {
+      notice.className = "alert-banner error";
+      notice.textContent = err.message;
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = "&#128269; Find New US Suppliers";
+    }
+  }
+
+  function renderDiscoveredSuppliers(suppliers) {
+    const grid = $("si-finder-grid");
+    if (!suppliers.length) {
+      grid.innerHTML = `<div class="empty-state card" style="grid-column:1/-1;"><h3>No Suppliers Found</h3><p>Try a broader category or keyword.</p></div>`;
+      return;
+    }
+    grid.innerHTML = suppliers.map((s, idx) => {
+      const sig = s.signals || {};
+      return `
+        <article class="card" style="display:flex;flex-direction:column;gap:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+            <div>
+              <h4 style="margin:0;">${esc(s.name || s.domain)}</h4>
+              <a class="meta-text" href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.domain)} &nearr;</a>
+            </div>
+            <span class="badge ${s.reachable ? "ok" : "warn"}">${s.reachable ? "Live Verified" : "Check Link"}</span>
+          </div>
+          <p class="meta-text" style="margin:0;">${esc(s.description || s.dropship_friendly || "US Wholesale Supplier")}</p>
+          <div class="badge-row">
+            <span class="badge ${sig.blind_shipping_confirmed ? "ok" : "neutral"}">${esc(s.blind_shipping || "Confirm blind box")}</span>
+            <span class="badge ${sig.fast_dispatch_confirmed ? "ok" : "neutral"}">${esc(s.dispatch_speed || "Verify dispatch")}</span>
+            <span class="badge info">${esc(s.discovery_source || "US Direct")}</span>
+          </div>
+          <div class="meta-text">
+            <strong>Email:</strong> ${s.primary_email ? `<span style="color:#10b981;">${esc(s.primary_email)}</span>` : "Check contact / wholesale form"}
+          </div>
+          <div class="btn-row" style="margin-top:auto;">
+            <button class="btn btn-primary btn-sm" style="flex:1" data-si-inspect-idx="${idx}">Inspect &amp; Email &rarr;</button>
+            <button class="btn btn-secondary btn-sm" data-si-save-idx="${idx}">Save</button>
+          </div>
+        </article>
+      `;
+    }).join("");
+
+    grid.querySelectorAll("[data-si-inspect-idx]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const sup = state.supplierDiscovered[Number(b.dataset.siInspectIdx)];
+        if (!sup) return;
+        $("si-inspect-url").value = sup.url;
+        $("si-inspect-cat").value = $("si-find-category").value;
+        switchSupplierTab("inspector");
+        renderInspectedSupplier(sup);
+      });
+    });
+    grid.querySelectorAll("[data-si-save-idx]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const sup = state.supplierDiscovered[Number(b.dataset.siSaveIdx)];
+        if (!sup) return;
+        await saveSupplierRecordUI(sup, "saved", b);
+      });
+    });
+  }
+
+  async function handleInspectSupplierLink(e) {
+    e.preventDefault();
+    const url = $("si-inspect-url").value.trim();
+    if (!url) return;
+    const btn = $("btn-si-inspect");
+    const errBox = $("si-inspect-error");
+    errBox.classList.add("hidden");
+    btn.disabled = true;
+    btn.textContent = "Inspecting site...";
+    try {
+      const res = await MarketLensAPI.post("/api/suppliers/inspect", {
+        url,
+        category: $("si-inspect-cat").value.trim() || "Home & Kitchen",
+      });
+      if (res.is_middleman_blocked) {
+        errBox.textContent = res.warning || "Marketplace/middleman domain blocked.";
+        errBox.classList.remove("hidden");
+        $("si-inspect-result").classList.add("hidden");
+        return;
+      }
+      renderInspectedSupplier(res);
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Inspect Website & Emails";
+    }
+  }
+
+  function updateOutreachLinks() {
+    const to = ($("si-email-to").value || "").trim();
+    const sub = $("si-email-subject").value || "";
+    const body = $("si-email-body").value || "";
+    $("btn-si-mailto").href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(sub)}&body=${encodeURIComponent(body)}`;
+    $("btn-si-gmail").href = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(to)}&su=${encodeURIComponent(sub)}&body=${encodeURIComponent(body)}`;
+  }
+
+  function renderInspectedSupplier(sup) {
+    state.supplierInspected = sup;
+    $("si-inspect-result").classList.remove("hidden");
+    $("si-insp-name").textContent = sup.name || sup.domain;
+    $("si-insp-domain").innerHTML = `<a href="${esc(sup.url)}" target="_blank" rel="noopener">${esc(sup.url)} &nearr;</a> &bull; HTTP ${sup.http_status || "Checked"}`;
+
+    const sig = sup.signals || {};
+    $("si-insp-details").innerHTML = `
+      <div class="breakdown-item"><span>US Warehouse Signals</span><strong>${sig.us_warehouse_confirmed ? "Confirmed on Site" : "Verify via Email"}</strong></div>
+      <div class="breakdown-item"><span>Blind / Plain Packaging</span><strong>${esc(sup.blind_shipping || "-")}</strong></div>
+      <div class="breakdown-item"><span>Dispatch Speed</span><strong>${esc(sup.dispatch_speed || "-")}</strong></div>
+      <div class="breakdown-item"><span>Dropship Program</span><strong>${esc(sup.dropship_friendly || "-")}</strong></div>
+      <div class="breakdown-item"><span>Catalog Feed Format</span><strong>${esc(sup.catalog_formats || "Request CSV/XLSX")}</strong></div>
+      <div class="breakdown-item"><span>Detected Phones</span><strong>${(sup.phones && sup.phones.length) ? esc(sup.phones.join(", ")) : "Not listed on page"}</strong></div>
+      <div class="breakdown-item"><span>Wholesale Application</span><strong>${sup.wholesale_url ? `<a href="${esc(sup.wholesale_url)}" target="_blank" rel="noopener">Open Wholesale Page &nearr;</a>` : `<a href="${esc(sup.contact_url || sup.url)}" target="_blank" rel="noopener">Open Contact Page &nearr;</a>`}</strong></div>
+      <div class="breakdown-item"><span>eBay USA Fit</span><strong>${esc(sup.ebay_fit || "US Direct Check")}</strong></div>
+    `;
+
+    const emailDraft = sup.outreach_email || {};
+    $("si-email-to").value = sup.primary_email || "";
+    $("si-email-subject").value = emailDraft.subject || "";
+    $("si-email-body").value = emailDraft.body || "";
+    updateOutreachLinks();
+  }
+
+  async function saveSupplierRecordUI(sup, statusLabel = "saved", btnEl = null) {
+    try {
+      await MarketLensAPI.post("/api/suppliers/saved", {
+        name: sup.name || sup.domain,
+        website_url: sup.url || sup.website_url,
+        category: $("si-inspect-cat")?.value || $("si-find-category")?.value || "Home & Kitchen",
+        emails: sup.emails || [],
+        primary_email: sup.primary_email || "",
+        phone: (sup.phones && sup.phones[0]) || sup.phone || "",
+        contact_url: sup.contact_url || "",
+        wholesale_url: sup.wholesale_url || "",
+        dispatch_speed: sup.dispatch_speed || "",
+        blind_shipping: sup.blind_shipping || "",
+        dropship_friendly: sup.dropship_friendly || "",
+        catalog_formats: sup.catalog_formats || "",
+        signals: sup.signals || {},
+        status: statusLabel,
+      });
+      if (btnEl) {
+        btnEl.textContent = statusLabel === "emailed" ? "Emailed ✓" : "Saved ✓";
+        btnEl.disabled = true;
+      }
+      toast(`Supplier "${sup.name || sup.domain}" saved to database!`);
+      loadSavedSuppliers();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function loadSavedSuppliers() {
+    try {
+      const res = await MarketLensAPI.get("/api/suppliers/saved");
+      const items = res.suppliers || [];
+      if ($("si-saved-count")) $("si-saved-count").textContent = items.length;
+      const tbody = $("si-saved-tbody");
+      if (!tbody) return;
+      if (!items.length) {
+        tbody.innerHTML = `<tr><td colspan="6" class="meta-text">No saved US suppliers yet. Discover or inspect a supplier first.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = items.map((s) => `
+        <tr>
+          <td>
+            <a class="prod-title-link" href="${esc(s.website_url)}" target="_blank" rel="noopener">${esc(s.name)}</a>
+            <div class="meta-text">${esc(s.domain)}</div>
+          </td>
+          <td>${esc(s.category)}</td>
+          <td>${s.primary_email ? esc(s.primary_email) : (s.contact_url ? `<a href="${esc(s.contact_url)}" target="_blank" rel="noopener">Contact Page</a>` : "-")}</td>
+          <td><div class="meta-text">${esc(s.blind_shipping)}<br/>${esc(s.dispatch_speed)}</div></td>
+          <td><span class="badge ${s.status === "emailed" ? "ok" : "info"}">${esc(s.status)}</span></td>
+          <td>
+            <div class="btn-row">
+              <button class="btn btn-secondary btn-sm" data-load-sup="${esc(s.website_url)}">Inspect</button>
+              <button class="btn btn-ghost btn-sm" data-del-sup="${esc(s.id)}">Remove</button>
+            </div>
+          </td>
+        </tr>
+      `).join("");
+
+      tbody.querySelectorAll("[data-load-sup]").forEach((b) => {
+        b.addEventListener("click", () => {
+          $("si-inspect-url").value = b.dataset.loadSup;
+          switchSupplierTab("inspector");
+          $("si-inspect-form").dispatchEvent(new Event("submit", { cancelable: true }));
+        });
+      });
+      tbody.querySelectorAll("[data-del-sup]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          try {
+            await MarketLensAPI.del(`/api/suppliers/saved/${encodeURIComponent(b.dataset.delSup)}`);
+            loadSavedSuppliers();
+          } catch (err) { toast(err.message, "error"); }
+        });
+      });
+    } catch (_) {}
+  }
+
+  async function handleCatalogUpload(e) {
+    e.preventDefault();
+    const fileInput = $("si-cat-file");
+    const file = fileInput && fileInput.files ? fileInput.files[0] : null;
+    const paste = ($("si-cat-paste").value || "").trim();
+    const supplierName = ($("si-cat-supplier").value || "US Wholesale Supplier").trim();
+    const limit = Number($("si-cat-limit").value) || 50;
+
+    if (!file && !paste) {
+      return toast("Upload a CSV/Excel (.xlsx) file or paste catalog rows first.", "error");
+    }
+
+    $("si-cat-notice").classList.add("hidden");
+    $("si-cat-progress-card").classList.remove("hidden");
+    $("si-cat-progress-bar").style.width = "10%";
+    $("si-cat-progress-pct").textContent = "10%";
+    $("si-cat-progress-msg").textContent = file ? `Streaming ${file.name} (supports up to 100,000 SKUs)...` : "Parsing catalog rows...";
+    $("btn-si-analyze-cat").disabled = true;
+
+    try {
+      let start;
+      if (file) {
+        const qs = `supplier_name=${encodeURIComponent(supplierName)}&file_name=${encodeURIComponent(file.name)}&analyze_limit=${limit}`;
+        start = await MarketLensAPI.uploadRaw(`/api/suppliers/catalog/upload-raw?${qs}`, file);
+      } else {
+        start = await MarketLensAPI.post("/api/suppliers/catalog/analyze", {
+          supplier_name: supplierName,
+          file_name: "pasted_catalog.csv",
+          pasted_text: paste,
+          analyze_limit: limit,
+        });
+      }
+      state.currentCatalogRunId = start.run_id;
+      state.currentCatalogPage = 1;
+      pollCatalogRun(start.run_id);
+    } catch (err) {
+      $("btn-si-analyze-cat").disabled = false;
+      $("si-cat-progress-card").classList.add("hidden");
+      $("si-cat-notice").className = "alert-banner error";
+      $("si-cat-notice").textContent = err.message;
+      $("si-cat-notice").classList.remove("hidden");
+    }
+  }
+
+  async function pollCatalogRun(runId) {
+    if (state.catalogPollTimer) clearTimeout(state.catalogPollTimer);
+    try {
+      const filterMode = $("si-filter-mode")?.value || "all";
+      const sortBy = $("si-sort-by")?.value || "rank_desc";
+      const searchQ = ($("si-search-box")?.value || "").trim();
+      const qs = `page=${state.currentCatalogPage}&page_size=50&filter_mode=${encodeURIComponent(filterMode)}&sort_by=${encodeURIComponent(sortBy)}&search=${encodeURIComponent(searchQ)}`;
+      const data = await MarketLensAPI.get(`/api/suppliers/catalog/runs/${encodeURIComponent(runId)}?${qs}`);
+
+      $("si-cat-progress-bar").style.width = `${data.progress_percent}%`;
+      $("si-cat-progress-pct").textContent = `${data.progress_percent}%`;
+      $("si-cat-progress-msg").textContent = data.progress_message || "Syncing catalog with eBay...";
+
+      if (data.status === "queued" || data.status === "running") {
+        $("si-cat-progress-card").classList.remove("hidden");
+        state.catalogPollTimer = setTimeout(() => pollCatalogRun(runId), 1200);
+        return;
+      }
+
+      $("btn-si-analyze-cat").disabled = false;
+      $("si-cat-progress-card").classList.add("hidden");
+
+      if (data.status === "failed") {
+        $("si-cat-notice").className = "alert-banner error";
+        $("si-cat-notice").textContent = data.error_message || "Catalog sync failed.";
+        $("si-cat-notice").classList.remove("hidden");
+        renderCatalogResults(data);
+        loadCatalogRunsList();
+        return;
+      }
+
+      $("si-cat-notice").className = "alert-banner ok";
+      $("si-cat-notice").textContent = data.progress_message;
+      $("si-cat-notice").classList.remove("hidden");
+      renderCatalogResults(data);
+      loadCatalogRunsList();
+    } catch (err) {
+      $("btn-si-analyze-cat").disabled = false;
+      toast(err.message, "error");
+    }
+  }
+
+  function renderCatalogResults(data) {
+    state.currentCatalogItems = data.items || [];
+    $("si-cat-results-wrap").classList.remove("hidden");
+    $("si-kpi-total").textContent = Number(data.unique_rows_count || 0).toLocaleString();
+    $("si-kpi-synced").textContent = Number(data.ebay_matched_count || 0).toLocaleString();
+    $("si-kpi-profitable").textContent = Number(data.profitable_count || 0).toLocaleString();
+    $("si-kpi-lowcomp").textContent = Number(data.low_comp_winners_count || 0).toLocaleString();
+
+    $("si-cat-title").textContent = `${data.supplier_name} — ${data.file_name}`;
+    $("si-cat-meta").textContent = `Uploaded: ${Number(data.total_uploaded_rows || 0).toLocaleString()} rows • Loaded: ${Number(data.unique_rows_count || 0).toLocaleString()} SKUs`;
+
+    const hasPending = (data.unique_rows_count || 0) > (data.ebay_matched_count || 0);
+    if ($("btn-si-sync-next")) $("btn-si-sync-next").style.display = hasPending ? "" : "none";
+
+    const tbody = $("si-cat-tbody");
+    if (!state.currentCatalogItems.length) {
+      tbody.innerHTML = `<tr><td colspan="8" class="meta-text">No catalog items matched the current filter.</td></tr>`;
+    } else {
+      tbody.innerHTML = state.currentCatalogItems.map((it, idx) => {
+        let tierCls = "neutral";
+        if ((it.opportunity_tier || "").includes("Top Winner")) tierCls = "ok";
+        else if ((it.opportunity_tier || "").includes("Strong")) tierCls = "info";
+        else if ((it.opportunity_tier || "").includes("High Competition") || (it.opportunity_tier || "").includes("Low Margin")) tierCls = "warn";
+        else if ((it.opportunity_tier || "").includes("Unprofitable")) tierCls = "danger";
+
+        const profitVal = it.estimated_net_profit;
+        const profitColor = profitVal == null ? "inherit" : (profitVal > 0 ? "#10b981" : "#ef4444");
+        const recHtml = it.recommended_list_price != null
+          ? `<strong style="color:#3b82f6;">$${Number(it.recommended_list_price).toFixed(2)}</strong><div class="meta-text">BE: $${Number(it.breakeven_price || 0).toFixed(2)}</div>`
+          : `<span class="meta-text">Min BE: $${Number(it.breakeven_price || 0).toFixed(2)}</span>`;
+        const profitHtml = profitVal != null
+          ? `<strong style="color:${profitColor};">$${Number(profitVal).toFixed(2)}</strong><div class="meta-text">${Number(it.profit_margin_pct || 0).toFixed(1)}% Mgn • ${Number(it.roi_pct || 0).toFixed(0)}% ROI</div>`
+          : `<span class="meta-text">Pending eBay Sync</span>`;
+        const compCls = it.competition_level === "Low" ? "ok" : (it.competition_level === "Medium" ? "info" : (it.competition_level === "Pending" ? "neutral" : "warn"));
+        const compHtml = it.ebay_active_listings != null
+          ? `<span class="badge ${compCls}">${esc(it.competition_level)} (${it.ebay_active_listings})</span>`
+          : `<span class="badge neutral">Pending</span>`;
+        const demandHtml = it.ebay_sold_qty != null
+          ? `<strong>${it.ebay_sold_qty} sold</strong><div class="meta-text">${esc(it.demand_level)}</div>`
+          : `<span class="meta-text">${esc(it.demand_level || "Pending")}</span>`;
+
+        return `
+          <tr>
+            <td>
+              <span class="badge ${tierCls}">${esc(it.opportunity_tier || "Pending")}</span>
+              <div class="meta-text" style="margin-top:4px;">Score: ${it.rank_score >= 0 ? Number(it.rank_score).toFixed(1) : "-"}</div>
+            </td>
+            <td>
+              <div style="font-weight:600;">${it.ebay_match_url ? `<a class="prod-title-link" href="${esc(it.ebay_match_url)}" target="_blank" rel="noopener">${esc(it.title)}</a>` : esc(it.title)}</div>
+              <div class="meta-text">${it.sku ? `SKU: ${esc(it.sku)} • ` : ""}${it.brand ? `${esc(it.brand)} • ` : ""}${esc(it.category_name || "")}</div>
+            </td>
+            <td><strong>$${Number(it.landed_cost || 0).toFixed(2)}</strong><div class="meta-text">Cost $${Number(it.supplier_cost || 0).toFixed(2)} + Ship $${Number(it.supplier_shipping || 0).toFixed(2)}</div></td>
+            <td>${recHtml}</td>
+            <td>${profitHtml}</td>
+            <td>${compHtml}</td>
+            <td>${demandHtml}</td>
+            <td>
+              <div class="btn-row">
+                <button class="btn btn-secondary btn-sm" data-si-calc="${idx}">Calc</button>
+                <button class="btn btn-ghost btn-sm" data-si-title="${idx}">Title</button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join("");
+
+      tbody.querySelectorAll("[data-si-calc]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const it = state.currentCatalogItems[Number(b.dataset.siCalc)];
+          if (!it) return;
+          $("pc-selling").value = Number(it.recommended_list_price || it.breakeven_price || 25).toFixed(2);
+          $("pc-supplier").value = Number(it.supplier_cost || 0).toFixed(2);
+          $("pc-shipping").value = Number(it.supplier_shipping || 0).toFixed(2);
+          switchSection("profit-calculator");
+        });
+      });
+      tbody.querySelectorAll("[data-si-title]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const it = state.currentCatalogItems[Number(b.dataset.siTitle)];
+          if (!it) return;
+          $("tb-seed").value = it.title;
+          updateTitleCharCounter();
+          switchSection("title-builder");
+        });
+      });
+    }
+
+    const pg = data.pagination || { page: 1, total_pages: 1, total_items: 0 };
+    $("si-page-info").textContent = `Page ${pg.page} of ${pg.total_pages} (${Number(pg.total_items).toLocaleString()} items)`;
+    $("btn-si-prev").disabled = pg.page <= 1;
+    $("btn-si-next").disabled = pg.page >= pg.total_pages;
+  }
+
+  async function loadCatalogRunsList() {
+    try {
+      const res = await MarketLensAPI.get("/api/suppliers/catalog/runs");
+      const runs = res.runs || [];
+      const row = $("si-past-runs-row");
+      const sel = $("si-past-runs-select");
+      if (!runs.length) {
+        if (row) row.classList.add("hidden");
+        return;
+      }
+      row.classList.remove("hidden");
+      sel.innerHTML = runs.map((r) =>
+        `<option value="${esc(r.id)}">${esc(r.supplier_name)} — ${Number(r.unique_rows_count).toLocaleString()} SKUs (${r.profitable_count} winners)</option>`
+      ).join("");
+      if (state.currentCatalogRunId) sel.value = state.currentCatalogRunId;
+    } catch (_) {}
+  }
+
+  function initSupplierIntelligenceEvents() {
+    document.querySelectorAll(".si-subtab").forEach((b) => {
+      b.addEventListener("click", () => switchSupplierTab(b.dataset.siTab));
+    });
+    if ($("si-finder-form")) $("si-finder-form").addEventListener("submit", handleFindUsSuppliers);
+    if ($("si-inspect-form")) $("si-inspect-form").addEventListener("submit", handleInspectSupplierLink);
+    if ($("si-email-to")) $("si-email-to").addEventListener("input", updateOutreachLinks);
+    if ($("si-email-subject")) $("si-email-subject").addEventListener("input", updateOutreachLinks);
+    if ($("si-email-body")) $("si-email-body").addEventListener("input", updateOutreachLinks);
+    if ($("btn-si-copy-email")) {
+      $("btn-si-copy-email").addEventListener("click", async () => {
+        const txt = `Subject: ${$("si-email-subject").value}\n\n${$("si-email-body").value}`;
+        await navigator.clipboard.writeText(txt);
+        toast("Outreach email copied to clipboard!");
+      });
+    }
+    if ($("btn-si-save-supplier")) {
+      $("btn-si-save-supplier").addEventListener("click", () => {
+        if (state.supplierInspected) saveSupplierRecordUI(state.supplierInspected, "saved", $("btn-si-save-supplier"));
+      });
+    }
+    if ($("btn-si-mark-emailed")) {
+      $("btn-si-mark-emailed").addEventListener("click", () => {
+        if (state.supplierInspected) saveSupplierRecordUI(state.supplierInspected, "emailed", $("btn-si-mark-emailed"));
+      });
+    }
+    if ($("btn-si-refresh-saved")) $("btn-si-refresh-saved").addEventListener("click", loadSavedSuppliers);
+    if ($("si-catalog-form")) $("si-catalog-form").addEventListener("submit", handleCatalogUpload);
+    if ($("btn-si-sample")) {
+      $("btn-si-sample").addEventListener("click", () => {
+        $("si-cat-supplier").value = "US Kitchen Direct Sample";
+        $("si-cat-paste").value = [
+          "SKU,Title,Brand,Cost,Shipping",
+          "US-101,Stainless Steel Garlic Press Rocker Heavy Duty,KitchenPro,4.85,1.95",
+          "US-102,Gooseneck Electric Pour Over Coffee Kettle 0.8L,BrewCraft,18.50,4.50",
+          "US-103,Portable Mini USB Blender Bottle 380ml,HydroBlend,7.90,2.80",
+          "US-104,Bamboo Magnetic Knife Block Countertop Holder,ChefStand,11.20,3.25",
+          "US-105,Digital Instant Read Meat Thermometer Waterproof,ThermoFast,5.10,1.75",
+        ].join("\n");
+        toast("Sample US catalog loaded — click 'Upload & Match on eBay'!");
+      });
+    }
+    if ($("btn-si-download-sample")) {
+      $("btn-si-download-sample").addEventListener("click", () => {
+        MarketLensAPI.downloadGet("/api/suppliers/catalog/sample", "us_supplier_sample_catalog.csv").catch((e) => toast(e.message, "error"));
+      });
+    }
+    if ($("btn-si-load-run")) {
+      $("btn-si-load-run").addEventListener("click", () => {
+        const rid = $("si-past-runs-select").value;
+        if (!rid) return;
+        state.currentCatalogRunId = rid;
+        state.currentCatalogPage = 1;
+        pollCatalogRun(rid);
+      });
+    }
+    if ($("btn-si-sync-next")) {
+      $("btn-si-sync-next").addEventListener("click", async () => {
+        if (!state.currentCatalogRunId) return;
+        try {
+          $("si-cat-progress-card").classList.remove("hidden");
+          await MarketLensAPI.post(`/api/suppliers/catalog/runs/${encodeURIComponent(state.currentCatalogRunId)}/sync-next`, { analyze_limit: 50 });
+          pollCatalogRun(state.currentCatalogRunId);
+        } catch (err) { toast(err.message, "error"); }
+      });
+    }
+    ["si-filter-mode", "si-sort-by"].forEach((id) => {
+      if ($(id)) $(id).addEventListener("change", () => {
+        state.currentCatalogPage = 1;
+        if (state.currentCatalogRunId) pollCatalogRun(state.currentCatalogRunId);
+      });
+    });
+    if ($("si-search-box")) {
+      let sTimer = null;
+      $("si-search-box").addEventListener("input", () => {
+        clearTimeout(sTimer);
+        sTimer = setTimeout(() => {
+          state.currentCatalogPage = 1;
+          if (state.currentCatalogRunId) pollCatalogRun(state.currentCatalogRunId);
+        }, 350);
+      });
+    }
+    if ($("btn-si-prev")) {
+      $("btn-si-prev").addEventListener("click", () => {
+        if (state.currentCatalogPage > 1 && state.currentCatalogRunId) {
+          state.currentCatalogPage -= 1;
+          pollCatalogRun(state.currentCatalogRunId);
+        }
+      });
+    }
+    if ($("btn-si-next")) {
+      $("btn-si-next").addEventListener("click", () => {
+        if (state.currentCatalogRunId) {
+          state.currentCatalogPage += 1;
+          pollCatalogRun(state.currentCatalogRunId);
+        }
+      });
+    }
+    if ($("btn-si-export-csv")) {
+      $("btn-si-export-csv").addEventListener("click", () => {
+        if (!state.currentCatalogRunId) return;
+        const fm = $("si-filter-mode")?.value || "all";
+        MarketLensAPI.downloadGet(
+          `/api/suppliers/catalog/runs/${encodeURIComponent(state.currentCatalogRunId)}/export?format=csv&filter_mode=${encodeURIComponent(fm)}`,
+          `supplier_catalog_${state.currentCatalogRunId.slice(0, 8)}.csv`
+        ).catch((e) => toast(e.message, "error"));
+      });
+    }
+    if ($("btn-si-export-xlsx")) {
+      $("btn-si-export-xlsx").addEventListener("click", () => {
+        if (!state.currentCatalogRunId) return;
+        const fm = $("si-filter-mode")?.value || "all";
+        MarketLensAPI.downloadGet(
+          `/api/suppliers/catalog/runs/${encodeURIComponent(state.currentCatalogRunId)}/export?format=xlsx&filter_mode=${encodeURIComponent(fm)}`,
+          `supplier_catalog_${state.currentCatalogRunId.slice(0, 8)}.xlsx`
+        ).catch((e) => toast(e.message, "error"));
+      });
+    }
   }
 
   document.addEventListener("DOMContentLoaded", () => {

@@ -50,6 +50,25 @@ const MarketLensAPI = (() => {
     post: (path, body) => request(path, { method: "POST", body: JSON.stringify(body || {}) }),
     put: (path, body) => request(path, { method: "PUT", body: JSON.stringify(body || {}) }),
     del: (path) => request(path, { method: "DELETE" }),
+    async uploadRaw(path, fileOrBlob) {
+      const headers = { "Content-Type": "application/octet-stream" };
+      const token = getToken();
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const resp = await fetch(path, { method: "POST", headers, body: fileOrBlob });
+      if (resp.status === 401) {
+        setToken(null);
+        window.dispatchEvent(new CustomEvent("ml:unauthorized"));
+      }
+      if (!resp.ok) {
+        let errMsg = `Upload failed (${resp.status})`;
+        try {
+          const data = await resp.json();
+          if (typeof data.detail === "string") errMsg = data.detail;
+        } catch (_) {}
+        throw new Error(errMsg);
+      }
+      return resp.json();
+    },
     async downloadExport(payload, filename) {
       const blob = await request("/api/research/export", {
         method: "POST",
