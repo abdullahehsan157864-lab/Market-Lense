@@ -484,7 +484,10 @@ class EbayMarketplaceService:
             cache_prefix="browse_getitems",
         )
         out: Dict[str, Dict[str, Any]] = {}
-        for item_raw in raw.get("items") or []:
+        rows = raw.get("items") or raw.get("responses") or []
+        for item_raw in rows:
+            if not isinstance(item_raw, dict):
+                continue
             parsed = self._parse_item_detail(item_raw)
             if parsed.get("ebay_item_id"):
                 out[parsed["ebay_item_id"]] = parsed
@@ -516,32 +519,61 @@ class EbayMarketplaceService:
                 it["item_creation_date"] = det["item_creation_date"]
 
         detail_method_overridden = type(self).get_item_detail is not EbayMarketplaceService.get_item_detail
+        by_id: Dict[str, Dict[str, Any]] = {}
+
         if not detail_method_overridden and len(targets) > 1:
-            batch_sem = asyncio.Semaphore(4)
-            by_id: Dict[str, Dict[str, Any]] = {}
-
-            async def _fetch_chunk(chunk_items: List[Dict[str, Any]]) -> None:
-                async with batch_sem:
-                    ids = [str(it["ebay_item_id"]) for it in chunk_items]
-                    try:
-                        res_map = await self.get_items_batch(ids, user_id=user_id)
-                        by_id.update(res_map)
-                    except Exception:
-                        for it in chunk_items[:5]:
-                            try:
-                                det = await self.get_item_detail(str(it["ebay_item_id"]), user_id=user_id)
-                                by_id[str(it["ebay_item_id"])] = det
-                            except Exception:
-                                pass
-
             chunks = [targets[i : i + 20] for i in range(0, len(targets), 20)]
-            await asyncio.gather(*[_fetch_chunk(ch) for ch in chunks])
+            # Probe first chunk via batch getItems; if restricted or omits sold qty, fall back to concurrent getItem
+            batch_ok = False
+            try:
+                first_ids = [str(it["ebay_item_id"]) for it in chunks[0]]
+                first_map = await self.get_items_batch(first_ids, user_id=user_id)
+                if first_map:
+                    by_id.update(first_map)
+                    batch_ok = any(d.get("total_listing_sold_qty") is not None for d in first_map.values())
+            except Exception:
+                batch_ok = False
+
+            if batch_ok and len(chunks) > 1:
+                batch_sem = asyncio.Semaphore(4)
+
+                async def _fetch_chunk(chunk_items: List[Dict[str, Any]]) -> None:
+                    async with batch_sem:
+                        ids = [str(it["ebay_item_id"]) for it in chunk_items]
+                        try:
+                            res_map = await self.get_items_batch(ids, user_id=user_id)
+                            by_id.update(res_map)
+                        except Exception:
+                            pass
+
+                await asyncio.gather(*[_fetch_chunk(ch) for ch in chunks[1:]])
+
+            # Concurrent single getItem fallback for any items missing sold_qty (up to 60 items cleanly)
+            missing_sold = [
+                it for it in targets
+                if str(it["ebay_item_id"]) not in by_id
+                or by_id[str(it["ebay_item_id"])].get("total_listing_sold_qty") is None
+            ][:60]
+            if missing_sold:
+                sem = asyncio.Semaphore(10)
+
+                async def _enrich_missing(it: Dict[str, Any]) -> None:
+                    async with sem:
+                        eid = str(it["ebay_item_id"])
+                        try:
+                            det = await self.get_item_detail(eid, user_id=user_id)
+                            by_id[eid] = det
+                        except Exception:
+                            pass
+
+                await asyncio.gather(*[_enrich_missing(it) for it in missing_sold])
+
             for it in targets:
                 det = by_id.get(str(it["ebay_item_id"]))
                 if det:
                     _apply_detail(it, det)
         else:
-            sem = asyncio.Semaphore(6)
+            sem = asyncio.Semaphore(8)
 
             async def _enrich_single(it: Dict[str, Any]) -> None:
                 async with sem:
@@ -551,7 +583,7 @@ class EbayMarketplaceService:
                     except Exception:
                         pass
 
-            await asyncio.gather(*[_enrich_single(it) for it in targets[:25]])
+            await asyncio.gather(*[_enrich_single(it) for it in targets[:40]])
 
         return any(it.get("total_listing_sold_qty") is not None for it in targets)
 

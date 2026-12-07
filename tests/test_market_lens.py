@@ -1300,6 +1300,90 @@ class TestMarketLensSuite(unittest.TestCase):
         self.assertFalse(err_body["verified_sales_available"])
         self.assertIn("HTTP 402", err_body["historical_sold_error"])
 
+    # 19. End-to-End Winning Products Preserves getItem Sold Qty (No Shallow-Copy Drop) & Batch Fallback
+    def test_19_winning_products_preserves_getitem_enrichment(self) -> None:
+        from unittest.mock import patch
+
+        from backend.config import reload_ebay_env, reload_rapidapi_env
+        from backend.services.winning_products import create_discovery_run, execute_winning_products_run
+
+        headers = self._register_and_get_headers("win_enrich@marketlens.test", "Win Enrich Tester")
+        me_resp = self.client.get("/api/auth/me", headers=headers)
+        self.assertEqual(me_resp.status_code, 200)
+        uid = me_resp.json()["id"]
+
+        seller_counter = {"n": 0}
+
+        async def _fake_browse(self_svc, **kwargs):
+            seller_counter["n"] += 1
+            idx_n = seller_counter["n"]
+            q = kwargs.get("query") or "seed"
+            return {
+                "items": [
+                    {
+                        "ebay_item_id": f"v1|9910001{idx_n}|0",
+                        "marketplace_id": "EBAY_US",
+                        "category_id": "20625",
+                        "category_name": "Kitchen, Dining & Bar",
+                        "title": f"Proven Kitchen Cutter {q}",
+                        "item_web_url": f"https://www.ebay.com/itm/9910001{idx_n}",
+                        "price_usd": 24.99,
+                        "shipping_cost_usd": 0.0,
+                        "seller_username": f"wholesale_hub_{idx_n}",
+                        "seller_feedback_percent": 99.4,
+                        "brand": "OXO",
+                    },
+                    {
+                        "ebay_item_id": f"v1|9910002{idx_n}|0",
+                        "marketplace_id": "EBAY_US",
+                        "category_id": "20625",
+                        "category_name": "Kitchen, Dining & Bar",
+                        "title": f"Unsold Brand New Item {q}",
+                        "item_web_url": f"https://www.ebay.com/itm/9910002{idx_n}",
+                        "price_usd": 19.99,
+                        "shipping_cost_usd": 0.0,
+                        "seller_username": f"new_seller_{idx_n}",
+                        "seller_feedback_percent": 98.0,
+                        "brand": "Generic",
+                    },
+                ],
+                "total_marketplace_matches": 2,
+                "source": "eBay Browse API v1",
+            }
+
+        async def _fake_get_item(self_svc, item_id, user_id=None):
+            if "9910001" in item_id:
+                return {"ebay_item_id": item_id, "total_listing_sold_qty": 47, "brand": "OXO"}
+            return {"ebay_item_id": item_id, "total_listing_sold_qty": 0, "brand": "Generic"}
+
+        reload_ebay_env("production", "dummy-id", "dummy-secret", enable_marketplace_insights=False)
+        reload_rapidapi_env("")
+        try:
+            run_id = create_discovery_run(uid, min_verified_sales_30d=15, target_count=100)
+            with (
+                patch("backend.services.ebay_marketplace.EbayMarketplaceService.search_browse", new=_fake_browse),
+                patch("backend.services.ebay_marketplace.EbayMarketplaceService.get_item_detail", new=_fake_get_item),
+            ):
+                res = asyncio.run(
+                    execute_winning_products_run(
+                        run_id=run_id,
+                        user_id=uid,
+                        category_id="11700",
+                        subcategory_id="20625",
+                        exclude_private_label=True,
+                        strict_30d_sales=False,
+                    )
+                )
+        finally:
+            reload_ebay_env("production", "", "", enable_marketplace_insights=False)
+
+        self.assertEqual(res["status"], "completed")
+        self.assertGreater(res["qualifying_count"], 0)
+        titles = [p["title"] for p in res["results"]]
+        self.assertTrue(all("Proven Kitchen Cutter" in t for t in titles))
+        self.assertFalse(any("Unsold Brand New Item" in t for t in titles))
+        self.assertTrue(all(int(p.get("total_listing_sold_qty") or 0) == 47 for p in res["results"]))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

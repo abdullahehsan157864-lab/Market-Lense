@@ -370,15 +370,16 @@ async def execute_winning_products_run(
                 excluded_ids=excluded_ids,
                 min_verified_sales_30d=min_verified_sales_30d,
                 verified_sales_available=verified_sales_available,
-                target_count=100,
+                target_count=180,
                 exclude_private_label=exclude_private_label,
                 excluded_fingerprints=excluded_fps,
                 strict_30d_sales=strict_30d_sales,
             )
-            if len(unique_fresh) >= 100:
+            if len(unique_fresh) >= 180 or (idx >= 5 and len(unique_fresh) >= 120):
                 break
 
-        # 3. Enrich top candidate pool with Browse getItem (`estimatedSoldQuantity` lifetime & `brand`)
+        # 3. Enrich non-excluded candidate pool with Browse getItems / getItem (`estimatedSoldQuantity` & `brand`)
+        pre_ranked: List[Dict[str, Any]] = []
         if collected and not (strict_30d_sales and not verified_sales_available):
             _update_run_progress(
                 run_id,
@@ -391,8 +392,8 @@ async def execute_winning_products_run(
                 excluded_ids=excluded_ids,
                 min_verified_sales_30d=min_verified_sales_30d,
                 verified_sales_available=verified_sales_available,
-                target_count=120,
-                exclude_private_label=False,
+                target_count=160,
+                exclude_private_label=exclude_private_label,
                 excluded_fingerprints=excluded_fps,
                 strict_30d_sales=strict_30d_sales,
             )
@@ -400,9 +401,18 @@ async def execute_winning_products_run(
             if has_sold:
                 data_sources_used.add("eBay Browse getItem v1 (Live Sold Qty)")
 
-        collected = apply_sales_velocity_to_list(collected, record_snapshot=False)
+            # If fewer than 25 positive-sale items found yet and more un-checked candidates remain, enrich next batch
+            checked_positive = sum(1 for p in pre_ranked if int(p.get("total_listing_sold_qty") or 0) > 0)
+            if checked_positive < 25 and len(pre_ranked) > 100:
+                remaining_pool = [p for p in pre_ranked[100:] if p.get("total_listing_sold_qty") is None][:60]
+                if remaining_pool:
+                    if await marketplace.enrich_items_details(remaining_pool, max_items=60, user_id=user_id):
+                        data_sources_used.add("eBay Browse getItem v1 (Live Sold Qty)")
+
+        source_pool = pre_ranked if pre_ranked else collected
+        source_pool = apply_sales_velocity_to_list(source_pool, record_snapshot=False)
         final_products = deduplicate_and_filter_products(
-            collected,
+            source_pool,
             excluded_ids=excluded_ids,
             min_verified_sales_30d=min_verified_sales_30d,
             verified_sales_available=verified_sales_available,

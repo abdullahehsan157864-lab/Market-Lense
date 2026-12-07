@@ -217,7 +217,7 @@ class RapidApiSoldService:
                 )
 
         t0 = time.time()
-        http_timeout = max(float(EBAY_TIMEOUT_SECONDS or 15.0), 45.0)
+        http_timeout = max(float(EBAY_TIMEOUT_SECONDS or 15.0), 20.0)
         try:
             async with httpx.AsyncClient(timeout=http_timeout) as client:
                 if method.upper() == "POST":
@@ -230,8 +230,14 @@ class RapidApiSoldService:
         latency_ms = int((time.time() - t0) * 1000)
 
         if resp.status_code != 200:
-            _log_rapidapi_call(source_name, url, resp.status_code, latency_ms, cache_hit=False, error_message=resp.text[:200])
-            raise RapidApiSoldError(f"{source_name} HTTP {resp.status_code}: {resp.text[:240]}")
+            raw_err = (resp.text or "").strip()
+            clean_err = (
+                "Cloudflare/upstream HTML error page (provider server unavailable)"
+                if raw_err.lower().startswith(("<!doctype", "<html"))
+                else raw_err[:240]
+            )
+            _log_rapidapi_call(source_name, url, resp.status_code, latency_ms, cache_hit=False, error_message=clean_err[:200])
+            raise RapidApiSoldError(f"{source_name} HTTP {resp.status_code}: {clean_err}")
 
         _log_rapidapi_call(source_name, url, 200, latency_ms, cache_hit=False)
         data = resp.json()
