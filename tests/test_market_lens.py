@@ -1069,12 +1069,57 @@ class TestMarketLensSuite(unittest.TestCase):
             _log_rapidapi_call,
         )
 
+        reload_rapidapi_env("test-rapid-key", "real-time-ebay-data.p.rapidapi.com", provider="mahmudu")
+        try:
+            svc_mahmudul = RapidApiSoldService()
+            self.assertEqual(svc_mahmudul.detect_provider(), "mahmudul")
+
+            captured_calls = []
+
+            async def _fake_post_or_get(self_svc, method, url, headers=None, json_body=None, params=None, cache_key=None, source_name=""):
+                captured_calls.append((method, url, params))
+                return {
+                    "original_status": 200,
+                    "body": {
+                        "resultCount": "1",
+                        "products": [
+                            {
+                                "title": "Stainless Coffee Mug",
+                                "price": {"current": {"from": "$14.28", "to": "$14.28"}, "trendingPrice": "$14.28"},
+                                "soldDate": "Dec 01, 2026",
+                                "endDate": "",
+                                "url": "https://www.ebay.com/itm/377209286178",
+                                "sellerInfo": "theelevi-44 98.3% positive (280)",
+                            }
+                        ],
+                    },
+                }
+
+            with patch("backend.services.rapidapi_sold.RapidApiSoldService._post_or_get", new=_fake_post_or_get):
+                res_m = asyncio.run(svc_mahmudul.search_sold_items(query="coffee mug"))
+
+            self.assertEqual(len(captured_calls), 1)
+            self.assertEqual(captured_calls[0][0], "GET")
+            self.assertEqual(captured_calls[0][1], "https://real-time-ebay-data.p.rapidapi.com/search_more")
+            self.assertEqual(
+                captured_calls[0][2],
+                {"query": "coffee mug", "show_only": "sold_items", "tld": "com", "page": "1"},
+            )
+            self.assertEqual(res_m["provider"], "mahmudul")
+            self.assertEqual(len(res_m["items"]), 1)
+            self.assertEqual(res_m["items"][0]["legacy_item_id"], "377209286178")
+            self.assertEqual(res_m["items"][0]["sale_price"], 14.28)
+            self.assertEqual(res_m["items"][0]["seller_username"], "theelevi-44")
+            self.assertIsNotNone(res_m["items"][0]["sold_at"])
+        finally:
+            reload_rapidapi_env("")
+
         reload_rapidapi_env("test-rapid-key", "real-time-ebay-data.p.rapidapi.com", monthly_limit=1)
         try:
-            _log_rapidapi_call("RapidAPI (test)", "https://real-time-ebay-data.p.rapidapi.com/search", 200, 10, cache_hit=False)
+            _log_rapidapi_call("RapidAPI (test)", "https://real-time-ebay-data.p.rapidapi.com/search_more", 200, 10, cache_hit=False)
             svc_cap = RapidApiSoldService()
             with self.assertRaises(RapidApiQuotaExceededError):
-                asyncio.run(svc_cap._post_or_get("GET", "https://real-time-ebay-data.p.rapidapi.com/search", headers={}))
+                asyncio.run(svc_cap._post_or_get("GET", "https://real-time-ebay-data.p.rapidapi.com/search_more", headers={}))
         finally:
             reload_rapidapi_env("")
 

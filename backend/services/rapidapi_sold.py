@@ -6,7 +6,7 @@ when Marketplace Insights (`buy.marketplace.insights`) is unavailable.
 
 Supported providers (configured via RAPIDAPI_KEY & RAPIDAPI_EBAY_HOST):
 1. ebay-average-selling-price.p.rapidapi.com (`POST /findCompletedItems`)
-2. real-time-ebay-data.p.rapidapi.com (`GET /search?show_only=sold_items`)
+2. real-time-ebay-data.p.rapidapi.com (`GET /search_more?query=...&show_only=sold_items`)
 """
 import hashlib
 import json
@@ -182,12 +182,14 @@ class RapidApiSoldService:
         return bool(self.cfg.get("api_key"))
 
     def detect_provider(self) -> str:
-        prov = (self.cfg.get("provider") or "auto").lower()
-        if prov in ("ebay_avg_price", "realtime_ebay", "mahmudul"):
+        prov = (self.cfg.get("provider") or "auto").strip().lower()
+        if prov.startswith("mahmud"):
+            return "mahmudul"
+        if prov in ("ebay_avg_price", "realtime_ebay"):
             return prov
-        host = (self.cfg.get("host") or "").lower()
+        host = (self.cfg.get("host") or "").strip().lower()
         if "real-time-ebay" in host or "realtime-ebay" in host:
-            return "realtime_ebay"
+            return "mahmudul"
         return "ebay_avg_price"
 
     async def _post_or_get(
@@ -215,8 +217,9 @@ class RapidApiSoldService:
                 )
 
         t0 = time.time()
+        http_timeout = max(float(EBAY_TIMEOUT_SECONDS or 15.0), 45.0)
         try:
-            async with httpx.AsyncClient(timeout=EBAY_TIMEOUT_SECONDS) as client:
+            async with httpx.AsyncClient(timeout=http_timeout) as client:
                 if method.upper() == "POST":
                     resp = await client.post(url, headers=headers, json=json_body or {})
                 else:
@@ -247,7 +250,12 @@ class RapidApiSoldService:
             if price_raw is None:
                 p_obj = row.get("price")
                 if isinstance(p_obj, dict):
-                    price_raw = p_obj.get("value")
+                    curr_obj = p_obj.get("current") if isinstance(p_obj.get("current"), dict) else {}
+                    price_raw = (
+                        p_obj.get("value")
+                        if p_obj.get("value") is not None
+                        else (curr_obj.get("from") or curr_obj.get("to") or p_obj.get("trendingPrice"))
+                    )
                 else:
                     price_raw = p_obj
             try:
@@ -255,14 +263,24 @@ class RapidApiSoldService:
             except (TypeError, ValueError):
                 price_val = 0.0
 
-            date_raw = row.get("date_sold") or row.get("endedAt") or row.get("ended_date") or row.get("sale_date")
+            date_raw = (
+                row.get("date_sold")
+                or row.get("soldDate")
+                or row.get("endedAt")
+                or row.get("endDate")
+                or row.get("ended_date")
+                or row.get("sale_date")
+            )
             sold_dt = parse_sold_date(str(date_raw) if date_raw else None)
 
             seller_raw = row.get("seller")
             if isinstance(seller_raw, dict):
                 seller_name = str(seller_raw.get("username") or seller_raw.get("name") or "").strip()
-            else:
+            elif row.get("seller_name") or seller_raw:
                 seller_name = str(row.get("seller_name") or seller_raw or "").strip()
+            else:
+                seller_info = str(row.get("sellerInfo") or "").strip()
+                seller_name = seller_info.split()[0] if seller_info else ""
 
             out.append(
                 {
@@ -305,17 +323,15 @@ class RapidApiSoldService:
         allowed_max = 200 if max_results >= 150 else (100 if max_results >= 75 else (50 if max_results >= 35 else 25))
 
         if provider == "mahmudul":
-            from urllib.parse import quote_plus
-
-            url = f"https://{host}/search"
-            search_q = clean_q or ""
-            ebay_sold_url = f"https://www.ebay.com/sch/i.html?_nkw={quote_plus(search_q)}&LH_Sold=1&LH_Complete=1"
-            if clean_cat:
-                ebay_sold_url += f"&_sacat={clean_cat.split(',')[0]}"
-            if seller_username:
-                ebay_sold_url += f"&_ssn={quote_plus(seller_username.strip())}"
-            params_m: Dict[str, Any] = {"query": ebay_sold_url, "tld": "com", "page": "1"}
-            ckey = _make_cache_key("rapidapi_mahmudul_sold", params_m)
+            url = f"https://{host}/search_more"
+            search_q = clean_q or (seller_username.strip() if seller_username else "kitchen")
+            params_m: Dict[str, Any] = {
+                "query": search_q,
+                "show_only": "sold_items",
+                "tld": "com",
+                "page": "1",
+            }
+            ckey = _make_cache_key("rapidapi_mahmudul_search_more", params_m)
             payload = await self._post_or_get(
                 "GET",
                 url,
@@ -324,8 +340,11 @@ class RapidApiSoldService:
                 cache_key=ckey,
                 source_name=f"RapidAPI ({host})",
             )
+            body_obj = payload.get("body") if isinstance(payload.get("body"), dict) else {}
             raw_list = (
-                (payload.get("data") or {}).get("items")
+                body_obj.get("products")
+                or body_obj.get("items")
+                or (payload.get("data") or {}).get("items")
                 or payload.get("results")
                 or payload.get("items")
                 or payload.get("products")
@@ -357,27 +376,29 @@ class RapidApiSoldService:
             except RapidApiSoldError:
                 raw_list = []
 
-            # Auto-fallback to mahmudulhasandev query-URL schema if q/show_only returned empty/400
+            # Auto-fallback to mahmudulhasandev /search_more endpoint if /search returned empty/404
             if not raw_list:
-                from urllib.parse import quote_plus
-
-                ebay_sold_url = f"https://www.ebay.com/sch/i.html?_nkw={quote_plus(clean_q or '')}&LH_Sold=1&LH_Complete=1"
-                if clean_cat:
-                    ebay_sold_url += f"&_sacat={clean_cat.split(',')[0]}"
-                if seller_username:
-                    ebay_sold_url += f"&_ssn={quote_plus(seller_username.strip())}"
-                params_m2: Dict[str, Any] = {"query": ebay_sold_url, "tld": "com", "page": "1"}
-                ckey2 = _make_cache_key("rapidapi_mahmudul_sold", params_m2)
+                fallback_url = f"https://{host}/search_more"
+                params_m2: Dict[str, Any] = {
+                    "query": clean_q or (seller_username.strip() if seller_username else "kitchen"),
+                    "show_only": "sold_items",
+                    "tld": "com",
+                    "page": "1",
+                }
+                ckey2 = _make_cache_key("rapidapi_mahmudul_search_more", params_m2)
                 payload2 = await self._post_or_get(
                     "GET",
-                    url,
+                    fallback_url,
                     headers=headers,
                     params=params_m2,
                     cache_key=ckey2,
                     source_name=f"RapidAPI ({host})",
                 )
+                body_obj2 = payload2.get("body") if isinstance(payload2.get("body"), dict) else {}
                 raw_list = (
-                    (payload2.get("data") or {}).get("items")
+                    body_obj2.get("products")
+                    or body_obj2.get("items")
+                    or (payload2.get("data") or {}).get("items")
                     or payload2.get("results")
                     or payload2.get("items")
                     or payload2.get("products")
