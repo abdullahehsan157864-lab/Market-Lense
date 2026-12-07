@@ -49,17 +49,27 @@ RAPIDAPI_KEY = os.getenv("RAPIDAPI_KEY", "").strip()
 RAPIDAPI_EBAY_HOST = os.getenv("RAPIDAPI_EBAY_HOST", "ebay-average-selling-price.p.rapidapi.com").strip()
 RAPIDAPI_EBAY_PROVIDER = os.getenv("RAPIDAPI_EBAY_PROVIDER", "auto").strip().lower()
 RAPIDAPI_EBAY_COOKIE = os.getenv("RAPIDAPI_EBAY_COOKIE", "").strip()
+RAPIDAPI_MONTHLY_LIMIT = int(os.getenv("RAPIDAPI_MONTHLY_LIMIT", "18"))
+RAPIDAPI_ALLOW_WINNING_RUNS = os.getenv("RAPIDAPI_ALLOW_WINNING_RUNS", "false").strip().lower() == "true"
 
 SALES_WINDOWS = (7, 15, 30, 60, 90)
 
 
-def get_rapidapi_config() -> Dict[str, str]:
+def get_rapidapi_config() -> Dict[str, Any]:
     """Return current RapidAPI runtime config (respects runtime os.environ updates)."""
+    try:
+        limit_val = int(os.getenv("RAPIDAPI_MONTHLY_LIMIT", str(RAPIDAPI_MONTHLY_LIMIT)))
+    except ValueError:
+        limit_val = 18
     return {
         "api_key": os.getenv("RAPIDAPI_KEY", RAPIDAPI_KEY).strip(),
         "host": os.getenv("RAPIDAPI_EBAY_HOST", RAPIDAPI_EBAY_HOST).strip() or "ebay-average-selling-price.p.rapidapi.com",
         "provider": os.getenv("RAPIDAPI_EBAY_PROVIDER", RAPIDAPI_EBAY_PROVIDER).strip().lower() or "auto",
         "cookie": os.getenv("RAPIDAPI_EBAY_COOKIE", RAPIDAPI_EBAY_COOKIE).strip(),
+        "monthly_limit": max(0, limit_val),
+        "allow_winning_runs": (
+            os.getenv("RAPIDAPI_ALLOW_WINNING_RUNS", str(RAPIDAPI_ALLOW_WINNING_RUNS)).strip().lower() == "true"
+        ),
     }
 
 
@@ -68,17 +78,24 @@ def reload_rapidapi_env(
     host: str = "ebay-average-selling-price.p.rapidapi.com",
     provider: str = "auto",
     cookie: str = "",
+    monthly_limit: int = 18,
+    allow_winning_runs: bool = False,
 ) -> None:
     """Update RapidAPI globals & os.environ for tests or runtime config."""
     global RAPIDAPI_KEY, RAPIDAPI_EBAY_HOST, RAPIDAPI_EBAY_PROVIDER, RAPIDAPI_EBAY_COOKIE
+    global RAPIDAPI_MONTHLY_LIMIT, RAPIDAPI_ALLOW_WINNING_RUNS
     RAPIDAPI_KEY = api_key.strip()
     RAPIDAPI_EBAY_HOST = (host or "ebay-average-selling-price.p.rapidapi.com").strip()
     RAPIDAPI_EBAY_PROVIDER = (provider or "auto").strip().lower()
     RAPIDAPI_EBAY_COOKIE = cookie.strip()
+    RAPIDAPI_MONTHLY_LIMIT = max(0, int(monthly_limit))
+    RAPIDAPI_ALLOW_WINNING_RUNS = bool(allow_winning_runs)
     os.environ["RAPIDAPI_KEY"] = RAPIDAPI_KEY
     os.environ["RAPIDAPI_EBAY_HOST"] = RAPIDAPI_EBAY_HOST
     os.environ["RAPIDAPI_EBAY_PROVIDER"] = RAPIDAPI_EBAY_PROVIDER
     os.environ["RAPIDAPI_EBAY_COOKIE"] = RAPIDAPI_EBAY_COOKIE
+    os.environ["RAPIDAPI_MONTHLY_LIMIT"] = str(RAPIDAPI_MONTHLY_LIMIT)
+    os.environ["RAPIDAPI_ALLOW_WINNING_RUNS"] = "true" if RAPIDAPI_ALLOW_WINNING_RUNS else "false"
 
 
 def get_ebay_runtime_config() -> Dict[str, Any]:

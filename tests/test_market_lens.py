@@ -1062,6 +1062,22 @@ class TestMarketLensSuite(unittest.TestCase):
         self.assertEqual(body["windows"]["90"]["verified_sold_items"], 5)
         self.assertEqual(body["windows"]["60"]["verified_revenue_usd"], 80.0)
 
+        # Verify monthly safety cap blocks live RapidAPI calls once cap is reached
+        from backend.services.rapidapi_sold import (
+            RapidApiQuotaExceededError,
+            RapidApiSoldService,
+            _log_rapidapi_call,
+        )
+
+        reload_rapidapi_env("test-rapid-key", "real-time-ebay-data.p.rapidapi.com", monthly_limit=1)
+        try:
+            _log_rapidapi_call("RapidAPI (test)", "https://real-time-ebay-data.p.rapidapi.com/search", 200, 10, cache_hit=False)
+            svc_cap = RapidApiSoldService()
+            with self.assertRaises(RapidApiQuotaExceededError):
+                asyncio.run(svc_cap._post_or_get("GET", "https://real-time-ebay-data.p.rapidapi.com/search", headers={}))
+        finally:
+            reload_rapidapi_env("")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

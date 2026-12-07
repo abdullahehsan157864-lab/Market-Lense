@@ -246,7 +246,7 @@ async def analyze_competitor_store(
                     items,
                     key=lambda x: int(x.get("total_listing_sold_qty") or 0),
                     reverse=True,
-                )[:2]
+                )[:1]
                 for s_it in seed_items:
                     words = [w for w in str(s_it.get("title") or "").split() if len(w) >= 3][:4]
                     if not words:

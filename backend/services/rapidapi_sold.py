@@ -130,8 +130,45 @@ def _write_cache(cache_key: str, payload: Dict[str, Any], source_name: str, ttl_
         pass
 
 
+def get_rapidapi_monthly_usage() -> int:
+    """Return count of non-cached live RapidAPI calls logged in the current UTC month."""
+    month_start = datetime.now(timezone.utc).strftime("%Y-%m-01T00:00:00Z")
+    try:
+        with db_session() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS cnt
+                FROM api_usage_logs
+                WHERE api_name LIKE 'RapidAPI%' AND cache_hit = 0 AND created_at >= ?
+                """,
+                (month_start,),
+            ).fetchone()
+        return int(row["cnt"] or 0) if row else 0
+    except Exception:
+        return 0
+
+
+def _log_rapidapi_call(api_name: str, endpoint: str, http_status: Optional[int], latency_ms: int, cache_hit: bool = False, error_message: Optional[str] = None) -> None:
+    try:
+        with db_session() as conn:
+            conn.execute(
+                """
+                INSERT INTO api_usage_logs
+                    (user_id, api_name, endpoint, http_status, latency_ms, cache_hit, error_message, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (None, api_name, endpoint, http_status, latency_ms, 1 if cache_hit else 0, error_message, utc_now_iso()),
+            )
+    except Exception:
+        pass
+
+
 class RapidApiSoldError(Exception):
     """Raised when RapidAPI sold-data call fails."""
+
+
+class RapidApiQuotaExceededError(RapidApiSoldError):
+    """Raised when monthly safety cap (RAPIDAPI_MONTHLY_LIMIT) is reached to avoid overage charges."""
 
 
 class RapidApiSoldService:
@@ -166,17 +203,30 @@ class RapidApiSoldService:
         if cache_key:
             cached = _read_cache(cache_key)
             if cached is not None:
+                _log_rapidapi_call(source_name, url, 200, 1, cache_hit=True)
                 return cached
 
+        monthly_limit = int(self.cfg.get("monthly_limit") or 0)
+        if monthly_limit > 0:
+            used = get_rapidapi_monthly_usage()
+            if used >= monthly_limit:
+                raise RapidApiQuotaExceededError(
+                    f"RapidAPI monthly safety cap reached ({used}/{monthly_limit}); blocking call to prevent overage charges."
+                )
+
+        t0 = time.time()
         async with httpx.AsyncClient(timeout=EBAY_TIMEOUT_SECONDS) as client:
             if method.upper() == "POST":
                 resp = await client.post(url, headers=headers, json=json_body or {})
             else:
                 resp = await client.get(url, headers=headers, params=params or {})
+        latency_ms = int((time.time() - t0) * 1000)
 
         if resp.status_code != 200:
+            _log_rapidapi_call(source_name, url, resp.status_code, latency_ms, cache_hit=False, error_message=resp.text[:200])
             raise RapidApiSoldError(f"{source_name} HTTP {resp.status_code}: {resp.text[:240]}")
 
+        _log_rapidapi_call(source_name, url, 200, latency_ms, cache_hit=False)
         data = resp.json()
         if cache_key:
             _write_cache(cache_key, data, source_name)

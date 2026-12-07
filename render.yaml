@@ -28,7 +28,11 @@ services:
       - key: RAPIDAPI_KEY
         sync: false
       - key: RAPIDAPI_EBAY_HOST
-        value: ebay-average-selling-price.p.rapidapi.com
+        value: real-time-ebay-data.p.rapidapi.com
+      - key: RAPIDAPI_MONTHLY_LIMIT
+        value: "18"
+      - key: RAPIDAPI_ALLOW_WINNING_RUNS
+        value: "false"
       - key: CORS_ORIGINS
         sync: false
       - key: DATABASE_URL

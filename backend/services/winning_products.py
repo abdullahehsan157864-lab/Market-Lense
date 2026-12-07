@@ -308,8 +308,8 @@ async def execute_winning_products_run(
             )
             data_sources_used.add("eBay Browse API v1")
 
-            # 2B. If Marketplace Insights is disabled, enrich from RapidAPI Completed/Sold History
-            if not insights_enabled and rapid_svc.is_configured and browse_res["items"]:
+            # 2B. If Marketplace Insights is disabled, enrich from RapidAPI only when explicitly enabled
+            if not insights_enabled and rapid_svc.is_configured and rapid_svc.cfg.get("allow_winning_runs") and browse_res["items"]:
                 try:
                     r_sold = await rapid_svc.search_sold_items(
                         query=seed_query,
