@@ -155,6 +155,7 @@ def deduplicate_and_filter_products(
     excluded_fingerprints: Optional[Set[str]] = None,
     strict_30d_sales: bool = False,
     require_positive_sales: bool = False,
+    min_lifetime_sold: int = 0,
 ) -> List[Dict[str, Any]]:
     """
     Pure, testable deduplication, history/saved exclusion, private-label exclusion, and 30d ranking pipeline.
@@ -194,7 +195,8 @@ def deduplicate_and_filter_products(
             lt_sold = int(item.get("total_listing_sold_qty") or 0)
             delta_sold = int(item.get("tracked_delta_qty") or 0)
             v_sold = int(item.get("verified_sales_30d") or 0)
-            if lt_sold <= 0 and delta_sold <= 0 and v_sold <= 0:
+            min_floor = max(1, int(min_lifetime_sold or 0))
+            if lt_sold < min_floor and delta_sold <= 0 and v_sold <= 0:
                 continue
 
         seen_ids.add(eid)
@@ -238,8 +240,18 @@ async def execute_winning_products_run(
             "SELECT COUNT(*) AS cnt FROM winning_discovery_runs WHERE user_id = ?",
             (user_id,),
         ).fetchone()["cnt"]
-    rotation = (past_runs * 2) % max(1, len(seeds))
-    ordered_seeds = seeds[rotation:] + seeds[:rotation]
+    rotation = (past_runs * 5) % max(1, len(seeds))
+    rotated = seeds[rotation:] + seeds[:rotation]
+    # Round-robin across subcategories so consecutive searches span diverse niches
+    by_cat: Dict[str, List[Tuple[str, str]]] = {}
+    for s_pair in rotated:
+        by_cat.setdefault(s_pair[1], []).append(s_pair)
+    ordered_seeds: List[Tuple[str, str]] = []
+    while any(by_cat.values()):
+        for cid_k in list(by_cat.keys()):
+            if by_cat[cid_k]:
+                ordered_seeds.append(by_cat[cid_k].pop(0))
+    browse_offset = ((past_runs * 20) % 120) if past_runs > 0 else 0
 
     _update_run_progress(run_id, "running", 5, f"Connecting to eBay USA APIs ({category_label})...")
 
@@ -314,7 +326,8 @@ async def execute_winning_products_run(
                 query=seed_query,
                 category_id=cat_id,
                 condition="NEW",
-                limit=40,
+                limit=50,
+                offset=browse_offset if idx < 4 else 0,
                 user_id=user_id,
             )
             data_sources_used.add("eBay Browse API v1")
@@ -401,14 +414,16 @@ async def execute_winning_products_run(
             if has_sold:
                 data_sources_used.add("eBay Browse getItem v1 (Live Sold Qty)")
 
-            # If fewer than 25 positive-sale items found yet and more un-checked candidates remain, enrich next batch
-            checked_positive = sum(1 for p in pre_ranked if int(p.get("total_listing_sold_qty") or 0) > 0)
+            # If fewer than 25 qualifying items found yet and more un-checked candidates remain, enrich next batch
+            min_sales_floor = max(1, int(min_verified_sales_30d or 50))
+            checked_positive = sum(1 for p in pre_ranked if int(p.get("total_listing_sold_qty") or 0) >= min_sales_floor)
             if checked_positive < 25 and len(pre_ranked) > 100:
                 remaining_pool = [p for p in pre_ranked[100:] if p.get("total_listing_sold_qty") is None][:60]
                 if remaining_pool:
                     if await marketplace.enrich_items_details(remaining_pool, max_items=60, user_id=user_id):
                         data_sources_used.add("eBay Browse getItem v1 (Live Sold Qty)")
 
+        min_sales_floor = max(1, int(min_verified_sales_30d or 50))
         source_pool = pre_ranked if pre_ranked else collected
         source_pool = apply_sales_velocity_to_list(source_pool, record_snapshot=False)
         final_products = deduplicate_and_filter_products(
@@ -421,6 +436,7 @@ async def execute_winning_products_run(
             excluded_fingerprints=excluded_fps,
             strict_30d_sales=strict_30d_sales,
             require_positive_sales=True,
+            min_lifetime_sold=min_sales_floor,
         )
         final_products = apply_sales_velocity_to_list(final_products, record_snapshot=True)
 
@@ -457,7 +473,7 @@ async def execute_winning_products_run(
         else:
             err_suffix = f" (Third-party sold API notice: {third_party_error})" if third_party_error else ""
             note_msg = (
-                f"Filtered to {len(final_products)} proven {category_label} products with real live eBay getItem sales > 0 ({pl_label}; excluded all 0-sale new listings and saved/seen items).{err_suffix}"
+                f"Filtered to {len(final_products)} proven {category_label} products with >= {min_sales_floor} real live eBay getItem sales ({pl_label}; excluded <{min_sales_floor}-sale listings and saved/seen items).{err_suffix}"
             )
 
         _update_run_progress(

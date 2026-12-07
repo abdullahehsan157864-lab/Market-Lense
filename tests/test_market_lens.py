@@ -1384,6 +1384,23 @@ class TestMarketLensSuite(unittest.TestCase):
         self.assertFalse(any("Unsold Brand New Item" in t for t in titles))
         self.assertTrue(all(int(p.get("total_listing_sold_qty") or 0) == 47 for p in res["results"]))
 
+        # Also verify min_lifetime_sold=50 filters out 2-sale items when user requests 50+ proven sales
+        from backend.services.winning_products import deduplicate_and_filter_products
+
+        high_only = deduplicate_and_filter_products(
+            candidates=[
+                {"ebay_item_id": "v1|low2|0", "title": "Only 2 Sales Kitchen Tool", "total_listing_sold_qty": 2, "opportunity_score": 95.0},
+                {"ebay_item_id": "v1|low12|0", "title": "Only 12 Sales Kitchen Tool", "total_listing_sold_qty": 12, "opportunity_score": 88.0},
+                {"ebay_item_id": "v1|win85|0", "title": "Strong 85 Sales Kitchen Winner", "total_listing_sold_qty": 85, "opportunity_score": 72.0},
+            ],
+            excluded_ids=set(),
+            min_verified_sales_30d=50,
+            verified_sales_available=False,
+            require_positive_sales=True,
+            min_lifetime_sold=50,
+        )
+        self.assertEqual([x["ebay_item_id"] for x in high_only], ["v1|win85|0"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

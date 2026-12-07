@@ -669,7 +669,7 @@
               <div>
                 <span class="badge info">Automated Discovery &bull; eBay USA All Categories</span>
                 <h3>100 Winning Products Engine</h3>
-                <p>Select your Category and Subcategory, exclude Private Label items, and target products with &ge;15 sales in the last 30 days (strictly separating last-30-days <code>lastSoldDate</code> sales from Browse <code>getItem</code> lifetime sold counts). Previously viewed and saved products are automatically excluded on every new search.</p>
+                <p>Select your Category and Subcategory, exclude Private Label items, and target proven products with &ge;50 sales (strictly separating last-30-days <code>lastSoldDate</code> sales from Browse <code>getItem</code> lifetime sold counts). Previously viewed and saved products are automatically excluded on every new search.</p>
               </div>
               <div class="winning-hero-actions">
                 <button id="btn-winning-search" class="btn btn-primary btn-lg" type="button">&#9733; Search 100 Winning Products</button>
@@ -690,16 +690,16 @@
                   <option value="all">All Subcategories</option>
                 </select>
               </div>
-              <div class="form-group" style="flex:0 1 150px;">
-                <label for="wp-min-sales">Min Sales (Last 30d)</label>
-                <input id="wp-min-sales" type="number" min="1" max="500" value="15" />
+              <div class="form-group" style="flex:0 1 160px;">
+                <label for="wp-min-sales">Min Proven Sales</label>
+                <input id="wp-min-sales" type="number" min="1" max="500" value="50" />
               </div>
               <div class="form-group" style="justify-content:center;flex:1 1 220px;">
                 <label class="checkbox-label">
                   <input id="wp-exclude-pl" type="checkbox" checked /> Exclude Private Label Listings
                 </label>
                 <label class="checkbox-label">
-                  <input id="wp-strict-30d" type="checkbox" /> Strict Last-30-Days 15+ Only (Insights API)
+                  <input id="wp-strict-30d" type="checkbox" /> Strict Last-30-Days Only (Insights API)
                 </label>
               </div>
             </div>
@@ -897,8 +897,8 @@
     </div>
   </div>
 
-  <script src="/static/js/api.js?v=20261207e"></script>
-  <script src="/static/js/charts.js?v=20261207e"></script>
-  <script src="/static/js/app.js?v=20261207e"></script>
+  <script src="/static/js/api.js?v=20261207f"></script>
+  <script src="/static/js/charts.js?v=20261207f"></script>
+  <script src="/static/js/app.js?v=20261207f"></script>
 </body>
 </html>

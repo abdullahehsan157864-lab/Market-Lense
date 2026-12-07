@@ -369,7 +369,7 @@
       btn.addEventListener("click", () => openProductModal(state.currentResearchProducts[Number(btn.dataset.detailPr)]));
     });
     tbody.querySelectorAll("[data-save-pr]").forEach((btn) => {
-      btn.addEventListener("click", () => saveProductToAccount(state.currentResearchProducts[Number(btn.dataset.savePr)]));
+      btn.addEventListener("click", () => saveProductToAccount(state.currentResearchProducts[Number(btn.dataset.savePr)], btn));
     });
   }
 
@@ -483,7 +483,7 @@
 
     tbody.innerHTML = sortedProducts.map((p, idx) => {
       const wSold = p.sales_by_window ? p.sales_by_window[wKey] : p.verified_sales_30d;
-      let soldBadge = `<span class="badge neutral">${res.historical_sold_error ? "API Limit" : (res.verified_sales_available ? "0 in 100-sample" : ((res.apify_configured || res.rapidapi_configured) ? "See Total →" : "Insights Pending"))}</span>`;
+      let soldBadge = `<span class="badge neutral">${res.verified_sales_available ? "0 in 100-sample" : (res.historical_sold_error ? "See Total →" : ((res.apify_configured || res.rapidapi_configured) ? "See Total →" : "Insights Key Req."))}</span>`;
       if (wSold != null) {
         soldBadge = `<span class="badge ok">${wSold} verified</span>`;
       } else if (p.tracked_delta_qty != null && p.tracked_delta_qty > 0) {
@@ -699,7 +699,7 @@
     const payload = {
       category_id: $("wp-category") ? $("wp-category").value : "11700",
       subcategory_id: ($("wp-subcategory") && $("wp-subcategory").value !== "all") ? $("wp-subcategory").value : null,
-      min_sales_30d: $("wp-min-sales") ? Math.max(1, parseInt($("wp-min-sales").value, 10) || 15) : 15,
+      min_sales_30d: $("wp-min-sales") ? Math.max(1, parseInt($("wp-min-sales").value, 10) || 50) : 50,
       exclude_private_label: $("wp-exclude-pl") ? $("wp-exclude-pl").checked : true,
       strict_30d_sales: $("wp-strict-30d") ? $("wp-strict-30d").checked : false,
     };
@@ -783,7 +783,7 @@
           </div>
           <div class="product-card-metrics">
             <div class="metric-kv"><span>Price</span><strong>$${Number(p.price_usd).toFixed(2)}</strong></div>
-            <div class="metric-kv"><span>30d / 90d Sold</span><strong>${p.sales_by_window ? `${p.sales_by_window["30"] ?? 0} (30d) • ${p.sales_by_window["90"] ?? 0} (90d)` : (p.verified_sales_30d != null ? `${p.verified_sales_30d} (30d)` : "Pending API")}</strong></div>
+            <div class="metric-kv"><span>30d / 90d Sold</span><strong>${p.sales_by_window ? `${p.sales_by_window["30"] ?? 0} (30d) • ${p.sales_by_window["90"] ?? 0} (90d)` : (p.verified_sales_30d != null ? `${p.verified_sales_30d} (30d)` : "Total Sold Only")}</strong></div>
             <div class="metric-kv"><span>Live Sold (getItem)</span><strong>${p.total_listing_sold_qty != null ? p.total_listing_sold_qty : "Not exposed"}</strong></div>
             <div class="metric-kv"><span>Competition</span><strong>${esc(p.competition_level || "-")}</strong></div>
             <div class="metric-kv"><span>Total Sales Value</span><strong>${p.estimated_monthly_revenue != null ? "$" + Number(p.estimated_monthly_revenue).toFixed(0) : (p.lifetime_revenue_usd != null ? "$" + Number(p.lifetime_revenue_usd).toFixed(0) : "N/A")}</strong></div>
@@ -803,7 +803,7 @@
       b.addEventListener("click", () => openProductModal(state.currentWinningProducts[Number(b.dataset.detailWp)]))
     );
     grid.querySelectorAll("[data-save-wp]").forEach((b) =>
-      b.addEventListener("click", () => saveProductToAccount(state.currentWinningProducts[Number(b.dataset.saveWp)]))
+      b.addEventListener("click", () => saveProductToAccount(state.currentWinningProducts[Number(b.dataset.saveWp)], b))
     );
 
     const pg = data.pagination;
@@ -886,13 +886,17 @@
     });
   }
 
-  async function saveProductToAccount(p) {
+  async function saveProductToAccount(p, btn = null) {
     try {
       await MarketLensAPI.post("/api/research/saved", {
         ebay_item_id: p.ebay_item_id,
         notes: "",
         product_snapshot: p,
       });
+      if (btn) {
+        btn.textContent = "Saved ✓";
+        btn.disabled = true;
+      }
       toast("Product saved to your shortlist!");
     } catch (err) {
       toast(err.message, "error");
