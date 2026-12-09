@@ -773,7 +773,7 @@
             <div class="card">
               <div class="card-header">
                 <h3>Part 1 &mdash; Discover New US Dropship Suppliers</h3>
-                <span class="badge ok">Excludes Marketplaces &amp; Previously Seen</span>
+                <span class="badge ok">Excludes Marketplaces, Paid Directories &amp; Previously Seen</span>
               </div>
               <form id="si-finder-form" class="form-grid" style="margin-top:10px;">
                 <div class="form-group">
@@ -787,6 +787,8 @@
                     <option value="Toys & Hobbies">Toys &amp; Hobbies</option>
                     <option value="eBay Motors Parts">eBay Motors Parts</option>
                     <option value="Business & Office">Business &amp; Office</option>
+                    <option value="Clothing & Accessories">Clothing &amp; Accessories</option>
+                    <option value="Crafts">Crafts</option>
                     <option value="All Categories">All Categories (US Direct)</option>
                   </select>
                 </div>
@@ -795,11 +797,13 @@
                   <input id="si-find-keyword" type="text" placeholder="e.g. cookware, smart home, dog beds" />
                 </div>
                 <div class="form-group" style="justify-content:center;">
+                  <label class="checkbox-label"><input id="si-find-free" type="checkbox" checked /> Free Account Only ($0/mo, Pay Per Order)</label>
                   <label class="checkbox-label"><input id="si-find-blind" type="checkbox" checked /> Require Blind / Plain Shipping</label>
                   <label class="checkbox-label"><input id="si-find-24h" type="checkbox" checked /> Prioritize 24h / Fast US Warehouse</label>
                 </div>
-                <div class="form-group align-end">
+                <div class="form-group align-end" style="gap:8px;">
                   <button id="btn-si-find" class="btn btn-primary" type="submit">&#128269; Find New US Suppliers</button>
+                  <button id="btn-si-reset-history" class="btn btn-ghost btn-sm" type="button">Reset Seen Suppliers</button>
                 </div>
               </form>
               <div id="si-finder-notice" class="alert-banner hidden" style="margin-top:12px;"></div>

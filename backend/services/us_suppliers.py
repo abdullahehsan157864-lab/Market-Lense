@@ -73,6 +73,27 @@ EXCLUDED_MIDDLEMAN_DOMAINS: Set[str] = {
     "yahoo.com",
 }
 
+# Paid monthly/annual membership directories & subscription dropship apps (excluded when free_account_only=True)
+PAID_MEMBERSHIP_DOMAINS: Set[str] = {
+    "megagoods.com",
+    "sunrisewholesalemerchandise.com",
+    "doba.com",
+    "wholesale2b.com",
+    "greendropship.com",
+    "topdawg.com",
+    "dropcommerce.com",
+    "inventorysource.com",
+    "spocket.co",
+    "nationaldropshippers.com",
+    "beautyjoint.com",
+    "salehoo.com",
+    "worldwidebrands.com",
+    "modalyst.co",
+    "syncee.com",
+    "zendrop.com",
+    "autods.com",
+}
+
 _BAD_EMAIL_PATTERNS = (
     "example.com",
     "sentry.io",
@@ -90,87 +111,59 @@ _BAD_EMAIL_PATTERNS = (
     "donotreply@",
 )
 
-# Real US wholesale/dropship suppliers and vetted US supplier directories grouped by niche
+# Verified $0/mo (Free Account / Pay-Per-Order) Direct US Wholesale Suppliers
 CURATED_US_SUPPLIERS: List[Dict[str, Any]] = [
-    {
-        "name": "GreenDropShip",
-        "domain": "greendropship.com",
-        "website_url": "https://greendropship.com",
-        "categories": ["Home & Kitchen", "Health & Beauty", "All"],
-        "supplier_type": "US Wholesale Dropshipper",
-        "dispatch_hint": "24-48h US warehouse dispatch",
-        "blind_hint": "Blind shipping / plain packaging supported",
-        "ebay_fit": "High (Home, Grocery & Wellness)",
-    },
-    {
-        "name": "Kole Imports",
-        "domain": "koleimports.com",
-        "website_url": "https://www.koleimports.com",
-        "categories": ["Home & Kitchen", "Toys & Hobbies", "Pet Supplies", "All"],
-        "supplier_type": "Direct US Importer & Wholesaler (Los Angeles, CA)",
-        "dispatch_hint": "US warehouse fulfillment (check dropship terms)",
-        "blind_hint": "Plain wholesale fulfillment",
-        "ebay_fit": "High (General Home & Discount Goods)",
-    },
-    {
-        "name": "Megagoods",
-        "domain": "megagoods.com",
-        "website_url": "https://www.megagoods.com",
-        "categories": ["Consumer Electronics", "Home & Kitchen", "All"],
-        "supplier_type": "US Wholesale Electronics Dropshipper (CA)",
-        "dispatch_hint": "24-48h fast CA warehouse processing",
-        "blind_hint": "Explicit blind dropshipping supported",
-        "ebay_fit": "High (Electronics & Small Appliances)",
-    },
     {
         "name": "Pet Stores USA",
         "domain": "petstoresusa.com",
         "website_url": "https://www.petstoresusa.com",
         "categories": ["Pet Supplies", "All"],
         "supplier_type": "Direct US Pet Dropshipper (Ohio)",
-        "dispatch_hint": "Same/next-day US warehouse shipping",
+        "dispatch_hint": "Same/next-day 24h US warehouse shipping",
         "blind_hint": "Blind shipping in plain brown boxes",
-        "ebay_fit": "Very High (No minimum order, eBay-friendly)",
-    },
-    {
-        "name": "Mirage Pet Products",
-        "domain": "miragepetproducts.com",
-        "website_url": "https://www.miragepetproducts.com",
-        "categories": ["Pet Supplies", "All"],
-        "supplier_type": "US Pet Manufacturer & Dropshipper",
-        "dispatch_hint": "24-48h US fulfillment",
-        "blind_hint": "Direct dropship program available",
-        "ebay_fit": "High (Pet Apparel & Accessories)",
+        "ebay_fit": "Very High (No MOQ, eBay-friendly)",
+        "fee_model": "$0/mo (Free Account • Pay Per Order)",
+        "signup_ease": "Easy Free Account Sign-Up",
+        "fallback_email": "customerservice@petstoresusa.com",
     },
     {
         "name": "CWR Wholesale Distribution",
         "domain": "cwrdistribution.com",
         "website_url": "https://www.cwrdistribution.com",
         "categories": ["Consumer Electronics", "Sporting Goods", "eBay Motors Parts", "All"],
-        "supplier_type": "US Electronics & Marine/Auto Distributor (NJ)",
+        "supplier_type": "US Electronics, Marine & Auto Distributor (NJ)",
         "dispatch_hint": "Same-day / 24h US dropship dispatch",
         "blind_hint": "Blind shipping + automated CSV/API feeds",
         "ebay_fit": "High (Marine, GPS & Consumer Tech)",
+        "fee_model": "$0/mo (Free Dealer Account • Pay Per Order)",
+        "signup_ease": "Easy Online Dealer Application",
+        "fallback_email": "info@cwrdistribution.com",
+    },
+    {
+        "name": "Kole Imports",
+        "domain": "koleimports.com",
+        "website_url": "https://www.koleimports.com",
+        "categories": ["Home & Kitchen", "Toys & Hobbies", "Pet Supplies", "Health & Beauty", "All"],
+        "supplier_type": "Direct US Importer & Wholesaler (Los Angeles, CA)",
+        "dispatch_hint": "24-48h CA warehouse fulfillment",
+        "blind_hint": "Plain wholesale / dropship fulfillment",
+        "ebay_fit": "High (General Home, Toys & Discount Goods)",
+        "fee_model": "$0/mo (Free Wholesale Account • Pay Per Order)",
+        "signup_ease": "Easy Free Account Sign-Up",
+        "fallback_email": "emails@koleimports.com",
     },
     {
         "name": "Petra Industries",
         "domain": "petra.com",
         "website_url": "https://www.petra.com",
-        "categories": ["Consumer Electronics", "Home & Kitchen", "All"],
+        "categories": ["Consumer Electronics", "Home & Kitchen", "Business & Office", "All"],
         "supplier_type": "US Wholesale Consumer Tech & Smart Home Distributor (OK)",
-        "dispatch_hint": "Fast 24h US shipping",
-        "blind_hint": "Drop-ship services & data feeds",
+        "dispatch_hint": "Fast 24h US shipping with tracking",
+        "blind_hint": "Drop-ship services & CSV/API data feeds",
         "ebay_fit": "High (Branded Accessories & Smart Home)",
-    },
-    {
-        "name": "D&H Distributing",
-        "domain": "dandh.com",
-        "website_url": "https://www.dandh.com",
-        "categories": ["Consumer Electronics", "Business & Office", "All"],
-        "supplier_type": "Tier-1 US Electronics & Office Distributor (PA)",
-        "dispatch_hint": "Multi-warehouse US fast fulfillment",
-        "blind_hint": "Reseller direct dropship capable",
-        "ebay_fit": "Strong (Reseller permit required)",
+        "fee_model": "$0/mo (Free Reseller Account • Pay Per Order)",
+        "signup_ease": "Online Reseller Sign-Up",
+        "fallback_email": "dropship@petra.com",
     },
     {
         "name": "Brybelly Holdings",
@@ -178,39 +171,38 @@ CURATED_US_SUPPLIERS: List[Dict[str, Any]] = [
         "website_url": "https://www.brybelly.com",
         "categories": ["Toys & Hobbies", "Home & Kitchen", "Sporting Goods", "All"],
         "supplier_type": "US Wholesale Supplier (Greenfield, IN)",
-        "dispatch_hint": "US domestic shipping",
+        "dispatch_hint": "24-48h US domestic shipping",
         "blind_hint": "Wholesale & dropship programs",
         "ebay_fit": "High (Games, Home & Seasonal)",
+        "fee_model": "$0/mo (Free Wholesale Account • Pay Per Order)",
+        "signup_ease": "Easy Free Account Sign-Up",
+        "fallback_email": "cs@brybelly.com",
     },
     {
         "name": "CWI Gifts",
-        "domain": "shopcwigifts.com",
-        "website_url": "https://www.shopcwigifts.com",
+        "domain": "shopcwi.com",
+        "website_url": "https://www.shopcwi.com",
         "categories": ["Home & Kitchen", "Crafts", "All"],
         "supplier_type": "US Home Decor Wholesaler (Canal Winchester, OH)",
-        "dispatch_hint": "US warehouse dispatch",
-        "blind_hint": "Drop-ship program supported",
+        "dispatch_hint": "24-48h US warehouse dispatch",
+        "blind_hint": "Drop-ship program supported (plain box)",
         "ebay_fit": "Strong (Home Decor & Seasonal)",
+        "fee_model": "$0/mo (Free Account • Pay Per Order)",
+        "signup_ease": "Easy Free Account Sign-Up",
+        "fallback_email": "sales@shopcwi.com",
     },
     {
-        "name": "Meyer Distributing",
-        "domain": "meyerdistributing.com",
-        "website_url": "https://www.meyerdistributing.com",
-        "categories": ["eBay Motors Parts", "Sporting Goods", "All"],
-        "supplier_type": "US Automotive & RV/Outdoor Distributor (IN)",
-        "dispatch_hint": "Next-day/24h regional US delivery",
-        "blind_hint": "Blind dropship to end customer",
-        "ebay_fit": "Very High (Auto Parts & Accessories)",
-    },
-    {
-        "name": "Sunrise Wholesale",
-        "domain": "sunrisewholesalemerchandise.com",
-        "website_url": "https://www.sunrisewholesalemerchandise.com",
-        "categories": ["Home & Kitchen", "Consumer Electronics", "Clothing & Accessories", "All"],
-        "supplier_type": "US Dropship Wholesaler (San Diego, CA)",
-        "dispatch_hint": "Same/next-day CA dispatch",
-        "blind_hint": "Explicit blind dropship & eBay listing export",
-        "ebay_fit": "Very High (Built-in eBay export tools)",
+        "name": "FragranceX Wholesale",
+        "domain": "fragrancex.com",
+        "website_url": "https://www.fragrancex.com",
+        "categories": ["Health & Beauty", "All"],
+        "supplier_type": "US Wholesale Fragrance & Beauty Dropshipper (NY)",
+        "dispatch_hint": "Same/next-day 24h US dispatch with tracking",
+        "blind_hint": "Plain-box blind dropshipping supported",
+        "ebay_fit": "Very High (Branded Perfume & Skincare)",
+        "fee_model": "$0/mo (Free Dropship Account • Pay Per Order)",
+        "signup_ease": "Easy Free Dropship Sign-Up",
+        "fallback_email": "Support@FragranceX.com",
     },
     {
         "name": "FragranceNet Wholesale",
@@ -218,9 +210,12 @@ CURATED_US_SUPPLIERS: List[Dict[str, Any]] = [
         "website_url": "https://www.fragrancenet.com/wholesale",
         "categories": ["Health & Beauty", "All"],
         "supplier_type": "US Wholesale Fragrance & Skincare Dropshipper (NY)",
-        "dispatch_hint": "24-48h US fulfillment",
+        "dispatch_hint": "24-48h US fulfillment with valid tracking",
         "blind_hint": "Plain-box dropshipping supported",
         "ebay_fit": "High (Branded Beauty & Perfume)",
+        "fee_model": "$0/mo (Free Wholesale Account • Pay Per Order)",
+        "signup_ease": "Easy Online Application",
+        "fallback_email": "partners@fragrancenet.com",
     },
     {
         "name": "Bangalla Organic",
@@ -228,49 +223,298 @@ CURATED_US_SUPPLIERS: List[Dict[str, Any]] = [
         "website_url": "https://www.bangalla.com",
         "categories": ["Home & Kitchen", "Health & Beauty", "All"],
         "supplier_type": "US Natural & Kitchen Goods Dropshipper",
-        "dispatch_hint": "US dropship fulfillment",
-        "blind_hint": "Blind shipping + CSV feeds",
+        "dispatch_hint": "24-48h US dropship fulfillment",
+        "blind_hint": "Blind shipping + CSV product feeds",
         "ebay_fit": "Moderate-High (Natural & Pantry)",
+        "fee_model": "$0/mo (Free Basic Plan • Pay Per Order)",
+        "signup_ease": "Easy Free Account Sign-Up",
+        "fallback_email": "info@bangalla.com",
     },
     {
-        "name": "TopDawg",
-        "domain": "topdawg.com",
-        "website_url": "https://www.topdawg.com",
-        "categories": ["Home & Kitchen", "Pet Supplies", "Toys & Hobbies", "All"],
-        "supplier_type": "US Wholesale Dropship Hub (FL)",
-        "dispatch_hint": "24-48h US dispatch",
-        "blind_hint": "Blind shipping & CSV feeds across US suppliers",
-        "ebay_fit": "High (No MOQ + eBay US compatible)",
+        "name": "Great Lakes Wholesale",
+        "domain": "glwholesale.com",
+        "website_url": "https://www.glwholesale.com",
+        "categories": ["Home & Kitchen", "Business & Office", "Toys & Hobbies", "All"],
+        "supplier_type": "US General Merchandise Wholesaler (MI)",
+        "dispatch_hint": "24-48h US warehouse dispatch",
+        "blind_hint": "Direct wholesale & catalog feeds",
+        "ebay_fit": "High (Hardware, Home & Variety)",
+        "fee_model": "$0/mo (Free Wholesale Account • Pay Per Order)",
+        "signup_ease": "Easy Free Account Sign-Up",
+        "fallback_email": "sales@glwholesale.com",
     },
     {
-        "name": "Inventory Source",
-        "domain": "inventorysource.com",
-        "website_url": "https://www.inventorysource.com",
-        "categories": ["Home & Kitchen", "Consumer Electronics", "eBay Motors Parts", "Pet Supplies", "All"],
-        "supplier_type": "230+ Direct US Wholesale Suppliers Directory",
-        "dispatch_hint": "Varies by direct US wholesaler (many 24h)",
-        "blind_hint": "Direct distributor wholesale feeds",
-        "ebay_fit": "High (Filter blind-ship direct distributors)",
+        "name": "DollarDays",
+        "domain": "dollardays.com",
+        "website_url": "https://www.dollardays.com",
+        "categories": ["Home & Kitchen", "Business & Office", "Clothing & Accessories", "Toys & Hobbies", "All"],
+        "supplier_type": "US Wholesale Distributor (Phoenix, AZ)",
+        "dispatch_hint": "24-48h US warehouse shipping",
+        "blind_hint": "Direct US wholesale fulfillment",
+        "ebay_fit": "High (No membership fee, bulk & small packs)",
+        "fee_model": "$0/mo (Free Account • Pay Per Order)",
+        "signup_ease": "Instant Free Sign-Up",
+        "fallback_email": "sales@dollardays.com",
     },
     {
-        "name": "Wholesale2B",
-        "domain": "wholesale2b.com",
-        "website_url": "https://www.wholesale2b.com",
-        "categories": ["Home & Kitchen", "Consumer Electronics", "Pet Supplies", "All"],
-        "supplier_type": "100+ US Warehouse Dropship Suppliers",
-        "dispatch_hint": "Fast US warehouse dispatch",
-        "blind_hint": "Plain packaging / anonymous dropshipping",
-        "ebay_fit": "High (Supports eBay feeds)",
+        "name": "burton + BURTON",
+        "domain": "burtonandburton.com",
+        "website_url": "https://www.burtonandburton.com",
+        "categories": ["Home & Kitchen", "Crafts", "All"],
+        "supplier_type": "US Home Decor & Gift Wholesaler (Bogart, GA)",
+        "dispatch_hint": "Same/next-day 24h US dispatch",
+        "blind_hint": "Dropship & wholesale catalog available",
+        "ebay_fit": "High (Home Decor & Seasonal)",
+        "fee_model": "$0/mo (Free Account • Pay Per Order)",
+        "signup_ease": "Easy Online Registration",
+        "fallback_email": "ecom@burtonandburton.com",
     },
     {
-        "name": "DropCommerce",
-        "domain": "dropcommerce.com",
-        "website_url": "https://www.dropcommerce.com",
+        "name": "Carson Home Accents",
+        "domain": "carsongifts.com",
+        "website_url": "https://www.carsongifts.com",
+        "categories": ["Home & Kitchen", "All"],
+        "supplier_type": "US Home & Garden Accents Wholesaler (PA)",
+        "dispatch_hint": "24-48h US warehouse dispatch",
+        "blind_hint": "Direct wholesale & dropship inquiry",
+        "ebay_fit": "High (Garden & Home Decor)",
+        "fee_model": "$0/mo (Free Wholesale Account • Pay Per Order)",
+        "signup_ease": "Easy Free Account Sign-Up",
+        "fallback_email": "service@carsonindustries.com",
+    },
+    {
+        "name": "Turn 14 Distribution",
+        "domain": "turn14.com",
+        "website_url": "https://www.turn14.com",
+        "categories": ["eBay Motors Parts", "All"],
+        "supplier_type": "Tier-1 US Automotive Performance Wholesaler (PA/NV/TX)",
+        "dispatch_hint": "Same-day 24h US multi-warehouse dispatch",
+        "blind_hint": "Blind dropship to end customer supported",
+        "ebay_fit": "Very High (Auto Parts & Accessories)",
+        "fee_model": "$0/mo (Free Dealer Account • Pay Per Order)",
+        "signup_ease": "Online Dealer Application",
+        "fallback_email": "newdealers@turn14.com",
+    },
+    {
+        "name": "ToolSource",
+        "domain": "toolsource.com",
+        "website_url": "https://www.toolsource.com",
+        "categories": ["eBay Motors Parts", "Home & Kitchen", "All"],
+        "supplier_type": "US Automotive & Workshop Tools Wholesaler",
+        "dispatch_hint": "24-48h US dropship dispatch",
+        "blind_hint": "Blind dropship + catalog feeds",
+        "ebay_fit": "High (Automotive & Garage Tools)",
+        "fee_model": "$0/mo (Free Account • Pay Per Order)",
+        "signup_ease": "Easy Online Sign-Up",
+        "fallback_email": "service@toolsource.com",
+    },
+    {
+        "name": "Orgill",
+        "domain": "orgill.com",
+        "website_url": "https://www.orgill.com",
+        "categories": ["Home & Kitchen", "eBay Motors Parts", "All"],
+        "supplier_type": "Direct US Hardware & Home Improvement Distributor (TN)",
+        "dispatch_hint": "24-48h US regional warehouse dispatch",
+        "blind_hint": "Direct reseller & dropship feeds",
+        "ebay_fit": "High (Tools, Hardware & Home)",
+        "fee_model": "$0/mo (Free Dealer Account • Pay Per Order)",
+        "signup_ease": "Online Dealer Sign-Up",
+        "fallback_email": "customerservicedept@orgill.com",
+    },
+    {
+        "name": "Parkflyers RC",
+        "domain": "parkflyers.com",
+        "website_url": "https://www.parkflyers.com",
+        "categories": ["Toys & Hobbies", "Sporting Goods", "All"],
+        "supplier_type": "US RC Hobby & Drone Wholesaler (NJ)",
+        "dispatch_hint": "Same/next-day 24h US warehouse dispatch",
+        "blind_hint": "Blind dropshipping supported",
+        "ebay_fit": "High (RC Toys & Outdoor Hobbies)",
+        "fee_model": "$0/mo (Free Dropship Account • Pay Per Order)",
+        "signup_ease": "Easy Free Account Sign-Up",
+        "fallback_email": "marc@parkflyers.com",
+    },
+    {
+        "name": "Horizon Hobby",
+        "domain": "horizonhobby.com",
+        "website_url": "https://www.horizonhobby.com",
+        "categories": ["Toys & Hobbies", "All"],
+        "supplier_type": "US RC & Hobby Distributor (Champaign, IL)",
+        "dispatch_hint": "24-48h US fulfillment with tracking",
+        "blind_hint": "Authorized dealer dropship program",
+        "ebay_fit": "High (Branded Hobbies & RC)",
+        "fee_model": "$0/mo (Free Dealer Account • Pay Per Order)",
+        "signup_ease": "Online Dealer Application",
+        "fallback_email": "NAR@horizonhobby.com",
+    },
+    {
+        "name": "360 Cookware",
+        "domain": "360cookware.com",
+        "website_url": "https://www.360cookware.com",
+        "categories": ["Home & Kitchen", "All"],
+        "supplier_type": "US Stainless Cookware Manufacturer (West Bend, WI)",
+        "dispatch_hint": "24-48h US factory-direct dispatch",
+        "blind_hint": "Authorized dropship fulfillment",
+        "ebay_fit": "High (Made-in-USA Cookware)",
+        "fee_model": "$0/mo (Free Partner Account • Pay Per Order)",
+        "signup_ease": "Easy Partner Application",
+        "fallback_email": "customer_inquiries@360cookware.com",
+    },
+    {
+        "name": "Pawtrica",
+        "domain": "pawtrica.com",
+        "website_url": "https://pawtrica.com",
+        "categories": ["Pet Supplies", "All"],
+        "supplier_type": "US Pet Supplies Wholesaler & Dropshipper",
+        "dispatch_hint": "24-48h US warehouse dispatch",
+        "blind_hint": "Blind dropshipping supported",
+        "ebay_fit": "High (Pet Grooming & Accessories)",
+        "fee_model": "$0/mo (Free Account • Pay Per Order)",
+        "signup_ease": "Instant Free Sign-Up",
+        "fallback_email": "sales@pawtrica.com",
+    },
+    {
+        "name": "Essential Pet Products",
+        "domain": "essentialpetproducts.com",
+        "website_url": "https://www.essentialpetproducts.com",
+        "categories": ["Pet Supplies", "All"],
+        "supplier_type": "US Pet Health & Grooming Dropshipper",
+        "dispatch_hint": "24h US warehouse dispatch",
+        "blind_hint": "Plain-box blind dropshipping",
+        "ebay_fit": "High (Pet Care & Supplements)",
+        "fee_model": "$0/mo (Free Account • Pay Per Order)",
+        "signup_ease": "Easy Free Sign-Up",
+        "fallback_email": "info@essentialpetproducts.com",
+    },
+    {
+        "name": "Evergreen Wholesale",
+        "domain": "myevergreenwholesale.com",
+        "website_url": "https://www.myevergreenwholesale.com",
+        "categories": ["Home & Kitchen", "All"],
+        "supplier_type": "US Home & Garden Flags/Decor Wholesaler (VA)",
+        "dispatch_hint": "24-48h US warehouse dispatch",
+        "blind_hint": "Wholesale & dropship catalog feeds",
+        "ebay_fit": "High (Garden & Seasonal Decor)",
+        "fee_model": "$0/mo (Free Account • Pay Per Order)",
+        "signup_ease": "Easy Online Registration",
+        "fallback_email": "wholesalesupport@myevergreen.com",
+    },
+    {
+        "name": "DEMDACO",
+        "domain": "demdacoretailers.com",
+        "website_url": "https://www.demdacoretailers.com",
+        "categories": ["Home & Kitchen", "All"],
+        "supplier_type": "US Giftware & Home Accents Wholesaler (KS)",
+        "dispatch_hint": "24-48h US warehouse shipping",
+        "blind_hint": "Direct wholesale & dropship feeds",
+        "ebay_fit": "High (Kitchen, Gifts & Home)",
+        "fee_model": "$0/mo (Free Retailer Account • Pay Per Order)",
+        "signup_ease": "Easy Retailer Sign-Up",
+        "fallback_email": "customercare@demdaco.com",
+    },
+    {
+        "name": "Allstate Floral",
+        "domain": "allstatefloral.com",
+        "website_url": "https://www.allstatefloral.com",
+        "categories": ["Home & Kitchen", "Crafts", "All"],
+        "supplier_type": "US Floral & Home Decor Wholesaler (CA)",
+        "dispatch_hint": "24-48h US warehouse dispatch",
+        "blind_hint": "Direct wholesale & catalog CSV",
+        "ebay_fit": "High (Home Decor & Floral)",
+        "fee_model": "$0/mo (Free Account • Pay Per Order)",
+        "signup_ease": "Easy Wholesale Sign-Up",
+        "fallback_email": "services@allstatefloral.com",
+    },
+    {
+        "name": "DGL Group",
+        "domain": "dglgroup.com",
+        "website_url": "https://www.dglgroup.com",
+        "categories": ["Consumer Electronics", "Toys & Hobbies", "All"],
+        "supplier_type": "US Consumer Electronics & Accessories Wholesaler (NJ)",
+        "dispatch_hint": "24-48h NJ warehouse dispatch",
+        "blind_hint": "Direct wholesale & dropship inquiry",
+        "ebay_fit": "High (Audio, Charging & Gadgets)",
+        "fee_model": "$0/mo (Free Account • Pay Per Order)",
+        "signup_ease": "Easy Wholesale Inquiry",
+        "fallback_email": "info@dglgroup.com",
+    },
+    {
+        "name": "Kelli's Gift Shop Suppliers",
+        "domain": "kellis.com",
+        "website_url": "https://www.kellis.com",
+        "categories": ["Health & Beauty", "Toys & Hobbies", "Home & Kitchen", "All"],
+        "supplier_type": "US Wholesale Gift, Toy & Sundries Distributor (TX)",
+        "dispatch_hint": "Same/next-day 24h TX dispatch",
+        "blind_hint": "Direct wholesale + CSV catalog",
+        "ebay_fit": "High (Sundries, Beauty & Toys)",
+        "fee_model": "$0/mo (Free Account • Pay Per Order)",
+        "signup_ease": "Easy Free Account Sign-Up",
+        "fallback_email": "help@kellis.com",
+    },
+    {
+        "name": "Notions Marketing",
+        "domain": "notionsmarketing.com",
+        "website_url": "https://www.notionsmarketing.com",
+        "categories": ["Crafts", "Toys & Hobbies", "Home & Kitchen", "All"],
+        "supplier_type": "US Craft & Hobby Wholesale Distributor (MI)",
+        "dispatch_hint": "24h US dropship dispatch",
+        "blind_hint": "Blind dropship + EDI/CSV feeds",
+        "ebay_fit": "Very High (Crafts, Sewing & Hobbies)",
+        "fee_model": "$0/mo (Free Dealer Account • Pay Per Order)",
+        "signup_ease": "Online Dealer Sign-Up",
+        "fallback_email": "contact@notionsmarketing.com",
+    },
+    {
+        "name": "Frontier Co-op",
+        "domain": "frontiercoop.com",
+        "website_url": "https://www.frontiercoop.com",
+        "categories": ["Health & Beauty", "Home & Kitchen", "All"],
+        "supplier_type": "US Natural Wellness & Pantry Wholesaler (IA)",
+        "dispatch_hint": "24-48h US warehouse dispatch",
+        "blind_hint": "Direct wholesale & dropship inquiry",
+        "ebay_fit": "High (Essential Oils & Wellness)",
+        "fee_model": "$0/mo (Free Wholesale Account • Pay Per Order)",
+        "signup_ease": "Easy Free Account Sign-Up",
+        "fallback_email": "customercare@frontiercoop.com",
+    },
+    {
+        "name": "S&S Worldwide",
+        "domain": "ssww.com",
+        "website_url": "https://www.ssww.com",
+        "categories": ["Toys & Hobbies", "Business & Office", "Sporting Goods", "Crafts", "All"],
+        "supplier_type": "US Games, Crafts & Sports Wholesaler (CT)",
+        "dispatch_hint": "24h US warehouse dispatch",
+        "blind_hint": "Direct US fulfillment & catalog feeds",
+        "ebay_fit": "High (Crafts, Sports & Office)",
+        "fee_model": "$0/mo (Free Account • Pay Per Order)",
+        "signup_ease": "Easy Free Account Sign-Up",
+        "fallback_email": "wholesale@ssww.com",
+    },
+    {
+        "name": "AE Wholesale",
+        "domain": "aewholesale.com",
+        "website_url": "https://www.aewholesale.com",
         "categories": ["Home & Kitchen", "Health & Beauty", "Clothing & Accessories", "All"],
-        "supplier_type": "North American Brand Dropship Directory",
-        "dispatch_hint": "US/CA domestic shipping",
-        "blind_hint": "Strict blind/branded invoice rules",
-        "ebay_fit": "High (Curated US makers)",
+        "supplier_type": "US Wholesale Closeouts & Gift Dropshipper",
+        "dispatch_hint": "24-48h US warehouse dispatch",
+        "blind_hint": "Plain-box dropshipping supported",
+        "ebay_fit": "High (No membership fee, single-unit dropship)",
+        "fee_model": "$0/mo (Free Account • Pay Per Order)",
+        "signup_ease": "Easy Free Account Sign-Up",
+        "fallback_email": "sales@aewholesale.com",
+    },
+    {
+        "name": "D&H Distributing",
+        "domain": "dandh.com",
+        "website_url": "https://www.dandh.com",
+        "categories": ["Consumer Electronics", "Business & Office", "All"],
+        "supplier_type": "Tier-1 US Electronics & Office Distributor (PA)",
+        "dispatch_hint": "Same/next-day 24h multi-warehouse US dispatch",
+        "blind_hint": "Reseller direct dropship capable",
+        "ebay_fit": "Strong (IT, Tech & Office)",
+        "fee_model": "$0/mo (Free Reseller Account • Pay Per Order)",
+        "signup_ease": "Online Reseller Application",
+        "fallback_email": "sales@dandh.com",
     },
 ]
 
@@ -292,6 +536,16 @@ def _is_middleman_domain(domain: str) -> bool:
         return True
     for bad in EXCLUDED_MIDDLEMAN_DOMAINS:
         if d == bad or d.endswith("." + bad):
+            return True
+    return False
+
+
+def _is_paid_membership_domain(domain: str) -> bool:
+    d = domain.lower().strip()
+    if not d:
+        return False
+    for paid in PAID_MEMBERSHIP_DOMAINS:
+        if d == paid or d.endswith("." + paid):
             return True
     return False
 
@@ -559,6 +813,8 @@ async def inspect_supplier_website(
 
     # Fallback check against curated verified pool if homepage blocked/JS-only
     curated_match = next((c for c in CURATED_US_SUPPLIERS if c["domain"] == domain), None)
+    if not emails and curated_match and curated_match.get("fallback_email"):
+        emails = [curated_match["fallback_email"]]
     dispatch_label = (
         "Confirmed fast US dispatch cues on site"
         if signals["fast_dispatch_confirmed"]
@@ -573,6 +829,16 @@ async def inspect_supplier_website(
         "Confirmed dropship / reseller terms on site"
         if signals["dropship_program_confirmed"]
         else (curated_match["supplier_type"] if curated_match else "Confirm reseller/dropship approval in email")
+    )
+    fee_model = (
+        curated_match.get("fee_model")
+        if curated_match and curated_match.get("fee_model")
+        else ("Paid Membership Excluded" if _is_paid_membership_domain(domain) else "Verify $0/mo Free Account")
+    )
+    signup_ease = (
+        curated_match.get("signup_ease")
+        if curated_match and curated_match.get("signup_ease")
+        else "Online Reseller Sign-Up"
     )
 
     outreach = build_supplier_outreach_email(
@@ -591,7 +857,7 @@ async def inspect_supplier_website(
     return {
         "url": clean_url,
         "domain": domain,
-        "name": company_name or domain,
+        "name": (curated_match["name"] if curated_match and (not title or http_status != 200) else (company_name or domain)),
         "description": description or (curated_match["supplier_type"] if curated_match else ""),
         "reachable": http_status == 200,
         "http_status": http_status,
@@ -607,6 +873,8 @@ async def inspect_supplier_website(
         "dispatch_speed": dispatch_label,
         "blind_shipping": blind_label,
         "dropship_friendly": dropship_label,
+        "fee_model": fee_model,
+        "signup_ease": signup_ease,
         "catalog_formats": "CSV / XLSX / Data Feed detected" if signals["catalog_feed_confirmed"] else "Request CSV/XLSX in email",
         "outreach_email": outreach,
         "mailto_uri": mailto_uri,
@@ -655,11 +923,45 @@ async def _search_duckduckgo_suppliers(query: str, max_urls: int = 12) -> List[D
 
 def get_user_seen_supplier_domains(user_id: str) -> Set[str]:
     with db_session() as conn:
-        rows = conn.execute(
+        saved_rows = conn.execute(
             "SELECT domain FROM saved_suppliers WHERE user_id = ?",
             (user_id,),
         ).fetchall()
-    return {str(r["domain"]).lower() for r in rows if r["domain"]}
+        seen_rows = conn.execute(
+            "SELECT domain FROM supplier_seen_history WHERE user_id = ?",
+            (user_id,),
+        ).fetchall()
+    domains = {str(r["domain"]).lower() for r in saved_rows if r["domain"]}
+    domains.update(str(r["domain"]).lower() for r in seen_rows if r["domain"])
+    return domains
+
+
+def record_seen_suppliers(user_id: str, suppliers: List[Dict[str, Any]], category: str = "All") -> None:
+    if not suppliers:
+        return
+    now = utc_now_iso()
+    clean_cat = (category or "All").strip()[:80]
+    with db_session() as conn:
+        for sup in suppliers:
+            dom = str(sup.get("domain") or "").lower().strip()
+            if not dom:
+                continue
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO supplier_seen_history (user_id, domain, category, shown_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (user_id, dom, clean_cat, now),
+            )
+
+
+def clear_user_seen_suppliers(user_id: str) -> int:
+    with db_session() as conn:
+        cur = conn.execute(
+            "DELETE FROM supplier_seen_history WHERE user_id = ?",
+            (user_id,),
+        )
+    return cur.rowcount or 0
 
 
 async def discover_us_suppliers(
@@ -669,23 +971,27 @@ async def discover_us_suppliers(
     exclude_domains: Optional[Set[str]] = None,
     require_blind_shipping: bool = True,
     require_fast_24h: bool = True,
+    free_account_only: bool = True,
     max_results: int = 8,
 ) -> Dict[str, Any]:
     """
     Find fresh US wholesale dropship-friendly suppliers (rotating unseen domains per run),
-    excluding middlemen, and inspecting live websites to return verified contact & policy cues.
+    excluding middlemen and paid membership directories, persisting seen domains per user,
+    and inspecting live websites to return verified contact & policy cues.
     """
     clean_cat = (category or "Home & Kitchen").strip()
     clean_kw = (keyword or "").strip()
-    skip_domains = set(exclude_domains or set())
+    skip_domains = {d.lower().strip() for d in (exclude_domains or set()) if d}
     skip_domains.update(get_user_seen_supplier_domains(user_id))
 
     candidates: List[Dict[str, str]] = []
     seen_local: Set[str] = set()
 
-    # 1. Live Web Discovery query focused on direct US wholesalers (excluding marketplaces)
+    # 1. Live Web Discovery query focused on direct $0/mo US wholesalers (excluding marketplaces)
     niche_term = clean_kw or clean_cat
     terms = [f'"{niche_term}"', "USA wholesale dropship supplier"]
+    if free_account_only:
+        terms.append('("free account" OR "no monthly fee" OR "reseller account")')
     if require_blind_shipping:
         terms.append('("blind shipping" OR "plain packaging" OR "dropship program")')
     if require_fast_24h:
@@ -698,27 +1004,46 @@ async def discover_us_suppliers(
         dom = hit["domain"]
         if dom in skip_domains or dom in seen_local:
             continue
+        if free_account_only and _is_paid_membership_domain(dom):
+            continue
         seen_local.add(dom)
         candidates.append({"url": hit["url"], "domain": dom, "source": "Live Web Discovery"})
 
-    # 2. Complement with unseen vetted US wholesale suppliers matching the selected category
+    # 2. Match unseen vetted $0/mo US wholesale suppliers for the selected category (keyword-matched first)
+    kw_lower = clean_kw.lower()
+    matching_curated: List[Dict[str, Any]] = []
     for item in CURATED_US_SUPPLIERS:
         dom = item["domain"]
         if dom in skip_domains or dom in seen_local:
             continue
+        if free_account_only and _is_paid_membership_domain(dom):
+            continue
         cats = item.get("categories") or []
         if clean_cat.lower() in ("all", "all categories") or any(clean_cat.lower() in c.lower() for c in cats):
+            matching_curated.append(item)
+
+    if kw_lower:
+        matching_curated.sort(
+            key=lambda item: (
+                1
+                if (
+                    kw_lower in item.get("name", "").lower()
+                    or kw_lower in item.get("supplier_type", "").lower()
+                    or kw_lower in item.get("ebay_fit", "").lower()
+                )
+                else 0
+            ),
+            reverse=True,
+        )
+
+    for item in matching_curated:
+        dom = item["domain"]
+        if dom not in seen_local:
             seen_local.add(dom)
-            candidates.append({"url": item["website_url"], "domain": dom, "source": "US Wholesaler Directory"})
+            candidates.append({"url": item["website_url"], "domain": dom, "source": "US Direct Wholesaler ($0/mo)"})
 
-    # If user exhausted category pool, fall back gracefully to remaining curated pool
-    if not candidates:
-        for item in CURATED_US_SUPPLIERS:
-            dom = item["domain"]
-            if dom not in seen_local:
-                seen_local.add(dom)
-                candidates.append({"url": item["website_url"], "domain": dom, "source": "US Wholesaler Directory (Repeat Pool)"})
-
+    # Strictly never repeat already-seen suppliers: if pool is exhausted, return empty cleanly
+    pool_exhausted = len(candidates) == 0
     selected = candidates[:max_results]
     sem = asyncio.Semaphore(5)
 
@@ -727,6 +1052,8 @@ async def discover_us_suppliers(
             try:
                 info = await inspect_supplier_website(cand["url"], category=clean_cat)
                 if info.get("is_middleman_blocked"):
+                    return None
+                if free_account_only and _is_paid_membership_domain(info.get("domain", "")):
                     return None
                 info["discovery_source"] = cand["source"]
                 return info
@@ -746,9 +1073,15 @@ async def discover_us_suppliers(
         reverse=True,
     )
 
+    # Persist returned domains so future clicks / sessions never repeat them
+    record_seen_suppliers(user_id, suppliers, clean_cat)
+
     return {
         "category": clean_cat,
         "keyword": clean_kw,
+        "free_account_only": free_account_only,
+        "pool_exhausted": pool_exhausted,
+        "seen_count": len(skip_domains) + len(suppliers),
         "total_found": len(suppliers),
         "live_web_candidates": len(live_hits),
         "suppliers": suppliers,

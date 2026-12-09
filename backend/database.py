@@ -321,6 +321,16 @@ CREATE TABLE IF NOT EXISTS saved_suppliers (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS supplier_seen_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL,
+    domain TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'All',
+    shown_at TEXT NOT NULL,
+    UNIQUE(user_id, domain),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS supplier_catalog_runs (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,
@@ -384,6 +394,7 @@ CREATE INDEX IF NOT EXISTS idx_api_usage_user_date ON api_usage_logs(user_id, cr
 CREATE INDEX IF NOT EXISTS idx_ebay_deletion_processed ON ebay_deletion_logs(processed_at DESC);
 CREATE INDEX IF NOT EXISTS idx_item_snapshots_item_time ON item_sales_snapshots(ebay_item_id, captured_at DESC);
 CREATE INDEX IF NOT EXISTS idx_saved_suppliers_user ON saved_suppliers(user_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_supplier_seen_user ON supplier_seen_history(user_id, shown_at DESC);
 CREATE INDEX IF NOT EXISTS idx_supplier_runs_user ON supplier_catalog_runs(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_supplier_items_rank ON supplier_catalog_items(run_id, rank_score DESC, row_index ASC);
 CREATE INDEX IF NOT EXISTS idx_supplier_items_status ON supplier_catalog_items(run_id, analyzed_status, rank_score DESC);
@@ -445,6 +456,14 @@ def init_db(db_path: Optional[str] = None) -> None:
             updated_at TEXT NOT NULL,
             UNIQUE(user_id, domain)
         );
+        CREATE TABLE IF NOT EXISTS supplier_seen_history (
+            id SERIAL PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            domain TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'All',
+            shown_at TEXT NOT NULL,
+            UNIQUE(user_id, domain)
+        );
         CREATE TABLE IF NOT EXISTS supplier_catalog_runs (
             id TEXT PRIMARY KEY,
             user_id TEXT NOT NULL,
@@ -497,6 +516,7 @@ def init_db(db_path: Optional[str] = None) -> None:
             profit_breakdown_json TEXT NOT NULL DEFAULT '{}'
         );
         CREATE INDEX IF NOT EXISTS idx_saved_suppliers_user ON saved_suppliers(user_id, updated_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_supplier_seen_user ON supplier_seen_history(user_id, shown_at DESC);
         CREATE INDEX IF NOT EXISTS idx_supplier_runs_user ON supplier_catalog_runs(user_id, created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_supplier_items_rank ON supplier_catalog_items(run_id, rank_score DESC, row_index ASC);
         CREATE INDEX IF NOT EXISTS idx_supplier_items_status ON supplier_catalog_items(run_id, analyzed_status, rank_score DESC);

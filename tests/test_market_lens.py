@@ -1628,6 +1628,107 @@ class TestMarketLensSuite(unittest.TestCase):
         self.assertEqual(r_exp_xlsx.status_code, 200)
         self.assertGreater(len(r_exp_xlsx.content), 1000)
 
+    def test_21_us_supplier_finder_no_repeats_free_only_and_reset(self) -> None:
+        from unittest.mock import patch
+
+        from backend.services.us_suppliers import CURATED_US_SUPPLIERS, PAID_MEMBERSHIP_DOMAINS
+
+        headers = self._register_and_get_headers("sup_finder@marketlens.test", "Supplier Finder Tester")
+
+        # 1. Curated pool must be 100% $0/mo with verified fallback emails & zero paid membership platforms
+        curated_domains = {c["domain"] for c in CURATED_US_SUPPLIERS}
+        self.assertTrue(curated_domains.isdisjoint(PAID_MEMBERSHIP_DOMAINS))
+        for paid_dom in ("megagoods.com", "doba.com", "wholesale2b.com", "greendropship.com", "sunrisewholesalemerchandise.com"):
+            self.assertIn(paid_dom, PAID_MEMBERSHIP_DOMAINS)
+        for item in CURATED_US_SUPPLIERS:
+            self.assertIn("$0/mo", item.get("fee_model", ""))
+            self.assertTrue(item.get("fallback_email"))
+
+        async def _fake_ddg(query: str, max_urls: int = 12):
+            return [
+                {"url": "https://www.megagoods.com", "domain": "megagoods.com", "title": "Megagoods"},
+                {"url": "https://www.doba.com", "domain": "doba.com", "title": "Doba"},
+            ]
+
+        async def _fake_inspect(url: str, category: str = "Home & Kitchen", sender_name: str = "Seller"):
+            from urllib.parse import urlparse
+            dom = (urlparse(url).hostname or "").lower().removeprefix("www.")
+            cur = next((c for c in CURATED_US_SUPPLIERS if c["domain"] == dom), None)
+            email = cur["fallback_email"] if cur else f"sales@{dom}"
+            return {
+                "url": url,
+                "domain": dom,
+                "name": cur["name"] if cur else dom,
+                "description": cur["supplier_type"] if cur else "US Wholesaler",
+                "reachable": True,
+                "http_status": 200,
+                "emails": [email],
+                "primary_email": email,
+                "phones": [],
+                "signals": {"us_warehouse_confirmed": True, "blind_shipping_confirmed": True, "fast_dispatch_confirmed": True},
+                "dispatch_speed": cur["dispatch_hint"] if cur else "24h US dispatch",
+                "blind_shipping": cur["blind_hint"] if cur else "Blind shipping",
+                "dropship_friendly": cur["supplier_type"] if cur else "Direct wholesale",
+                "fee_model": cur["fee_model"] if cur else "$0/mo",
+                "signup_ease": cur["signup_ease"] if cur else "Easy Sign-Up",
+                "is_middleman_blocked": False,
+            }
+
+        with (
+            patch("backend.services.us_suppliers._search_duckduckgo_suppliers", new=_fake_ddg),
+            patch("backend.services.us_suppliers.inspect_supplier_website", new=_fake_inspect),
+        ):
+            # 2. First discovery call (Pet Supplies): returns unseen $0/mo suppliers, excludes paid domains
+            r1 = self.client.post(
+                "/api/suppliers/discover",
+                headers=headers,
+                json={"category": "Pet Supplies", "free_account_only": True, "max_results": 3},
+            )
+            self.assertEqual(r1.status_code, 200, r1.text)
+            d1 = r1.json()
+            doms1 = {s["domain"] for s in d1["suppliers"]}
+            self.assertEqual(len(doms1), 3)
+            self.assertTrue(doms1.isdisjoint(PAID_MEMBERSHIP_DOMAINS))
+            for s in d1["suppliers"]:
+                self.assertIn("$0/mo", s["fee_model"])
+                self.assertTrue(s["primary_email"])
+
+            # 3. Second discovery call (without passing exclude_domains!): DB history prevents ANY repeat
+            r2 = self.client.post(
+                "/api/suppliers/discover",
+                headers=headers,
+                json={"category": "Pet Supplies", "free_account_only": True, "max_results": 3},
+            )
+            self.assertEqual(r2.status_code, 200, r2.text)
+            d2 = r2.json()
+            doms2 = {s["domain"] for s in d2["suppliers"]}
+            self.assertGreaterEqual(len(doms2), 1)
+            self.assertTrue(doms1.isdisjoint(doms2))
+
+            # 4. Third call exhausts remaining Pet Supplies pool -> returns pool_exhausted=True, never repeats
+            r3 = self.client.post(
+                "/api/suppliers/discover",
+                headers=headers,
+                json={"category": "Pet Supplies", "free_account_only": True, "max_results": 5},
+            )
+            self.assertEqual(r3.status_code, 200, r3.text)
+            d3 = r3.json()
+            self.assertEqual(d3["total_found"], 0)
+            self.assertTrue(d3["pool_exhausted"])
+
+            # 5. Reset seen history -> suppliers become discoverable again
+            r_reset = self.client.delete("/api/suppliers/history", headers=headers)
+            self.assertEqual(r_reset.status_code, 200, r_reset.text)
+            self.assertGreaterEqual(r_reset.json()["cleared_count"], 4)
+
+            r4 = self.client.post(
+                "/api/suppliers/discover",
+                headers=headers,
+                json={"category": "Pet Supplies", "free_account_only": True, "max_results": 3},
+            )
+            self.assertEqual(r4.status_code, 200, r4.text)
+            self.assertEqual(r4.json()["total_found"], 3)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1504,6 +1504,7 @@
         exclude_domains: state.supplierSeenDomains,
         require_blind_shipping: $("si-find-blind").checked,
         require_fast_24h: $("si-find-24h").checked,
+        free_account_only: $("si-find-free") ? $("si-find-free").checked : true,
         max_results: 8,
       });
       state.supplierDiscovered = res.suppliers || [];
@@ -1513,8 +1514,13 @@
         }
       });
 
-      notice.className = "alert-banner ok";
-      notice.textContent = `Discovered & live-checked ${res.total_found} fresh US suppliers for ${res.category}. Click "Inspect & Email" to verify policies & request their catalog CSV/XLSX.`;
+      if (res.pool_exhausted || !state.supplierDiscovered.length) {
+        notice.className = "alert-banner warn";
+        notice.textContent = `All unseen $0/mo US suppliers in "${res.category}" have already been shown. Click "Reset Seen Suppliers" to view them again or choose another category.`;
+      } else {
+        notice.className = "alert-banner ok";
+        notice.textContent = `Discovered & live-checked ${res.total_found} fresh $0/mo US suppliers for ${res.category} (never repeats previously shown). Click "Inspect & Email" to request their catalog CSV/XLSX.`;
+      }
       renderDiscoveredSuppliers(state.supplierDiscovered);
     } catch (err) {
       notice.className = "alert-banner error";
@@ -1522,6 +1528,21 @@
     } finally {
       btn.disabled = false;
       btn.innerHTML = "&#128269; Find New US Suppliers";
+    }
+  }
+
+  async function handleResetSupplierHistory() {
+    const notice = $("si-finder-notice");
+    try {
+      const res = await MarketLensAPI.del("/api/suppliers/history");
+      state.supplierSeenDomains = [];
+      notice.className = "alert-banner info";
+      notice.textContent = `Cleared ${res.cleared_count || 0} seen supplier(s) from history. Click "Find New US Suppliers" to discover fresh suppliers again.`;
+      notice.classList.remove("hidden");
+    } catch (err) {
+      notice.className = "alert-banner error";
+      notice.textContent = err.message;
+      notice.classList.remove("hidden");
     }
   }
 
@@ -1544,9 +1565,10 @@
           </div>
           <p class="meta-text" style="margin:0;">${esc(s.description || s.dropship_friendly || "US Wholesale Supplier")}</p>
           <div class="badge-row">
+            <span class="badge ok">${esc(s.fee_model || "$0/mo Free Account")}</span>
             <span class="badge ${sig.blind_shipping_confirmed ? "ok" : "neutral"}">${esc(s.blind_shipping || "Confirm blind box")}</span>
             <span class="badge ${sig.fast_dispatch_confirmed ? "ok" : "neutral"}">${esc(s.dispatch_speed || "Verify dispatch")}</span>
-            <span class="badge info">${esc(s.discovery_source || "US Direct")}</span>
+            <span class="badge info">${esc(s.signup_ease || s.discovery_source || "US Direct")}</span>
           </div>
           <div class="meta-text">
             <strong>Email:</strong> ${s.primary_email ? `<span style="color:#10b981;">${esc(s.primary_email)}</span>` : "Check contact / wholesale form"}
@@ -1920,6 +1942,7 @@
       b.addEventListener("click", () => switchSupplierTab(b.dataset.siTab));
     });
     if ($("si-finder-form")) $("si-finder-form").addEventListener("submit", handleFindUsSuppliers);
+    if ($("btn-si-reset-history")) $("btn-si-reset-history").addEventListener("click", handleResetSupplierHistory);
     if ($("si-inspect-form")) $("si-inspect-form").addEventListener("submit", handleInspectSupplierLink);
     if ($("si-email-to")) $("si-email-to").addEventListener("input", updateOutreachLinks);
     if ($("si-email-subject")) $("si-email-subject").addEventListener("input", updateOutreachLinks);
