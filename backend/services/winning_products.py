@@ -145,6 +145,142 @@ def _update_run_progress(
         conn.execute(f"UPDATE winning_discovery_runs SET {assignments} WHERE id = ?", values)
 
 
+def _clamp_score(value: float) -> float:
+    return round(max(0.0, min(100.0, value)), 1)
+
+
+def _compute_winning_scores(item: Dict[str, Any], verified_sales_available: bool) -> Dict[str, Any]:
+    active = int(item.get("active_listings_count") or 0)
+    verified_30d = item.get("verified_sales_30d")
+    lifetime_sold = item.get("total_listing_sold_qty")
+    price = float(item.get("price_usd") or 0.0)
+    est_profit = float(item.get("estimated_unit_profit") or 0.0)
+
+    # Competition score: higher = lower competition (better).
+    if active <= 0:
+        competition_score = 50.0
+    elif active <= 10:
+        competition_score = 98.0
+    elif active <= 25:
+        competition_score = 90.0
+    elif active <= 60:
+        competition_score = 75.0
+    elif active <= 120:
+        competition_score = 58.0
+    elif active <= 250:
+        competition_score = 40.0
+    elif active <= 500:
+        competition_score = 22.0
+    else:
+        competition_score = 10.0
+
+    # Demand score: verified 30-day sales preferred; lifetime sold is an estimated indicator only.
+    demand_source = "Unavailable"
+    demand_score = 0.0
+    sales_signal = None
+    if verified_30d is not None:
+        v = max(0, int(verified_30d))
+        sales_signal = v
+        demand_source = "Verified 30-Day Sales (eBay Marketplace Insights/verified source)"
+        if v >= 100:
+            demand_score = 99.0
+        elif v >= 50:
+            demand_score = 92.0
+        elif v >= 25:
+            demand_score = 82.0
+        elif v >= 15:
+            demand_score = 72.0
+        elif v >= 5:
+            demand_score = 45.0
+        else:
+            demand_score = 18.0
+    elif lifetime_sold is not None:
+        ls = max(0, int(lifetime_sold))
+        sales_signal = ls
+        demand_source = "Estimated Indicator (eBay Browse getItem lifetime sold qty; not 30-day verified)"
+        if ls >= 500:
+            demand_score = 88.0
+        elif ls >= 200:
+            demand_score = 78.0
+        elif ls >= 100:
+            demand_score = 68.0
+        elif ls >= 50:
+            demand_score = 58.0
+        elif ls >= 15:
+            demand_score = 45.0
+        elif ls > 0:
+            demand_score = 25.0
+        else:
+            demand_score = 5.0
+
+    # Sales-to-competition ratio (transparent, uses available sales signal only).
+    ratio = None
+    if sales_signal is not None and active > 0:
+        ratio = round(sales_signal / active, 4)
+
+    # Profit potential score (estimated; uses existing calculated unit profit only).
+    margin_pct = (est_profit / price * 100.0) if price > 0 else 0.0
+    if est_profit <= 0:
+        profit_potential_score = 10.0
+        profit_potential_label = "Low"
+    elif margin_pct >= 35 and est_profit >= 12:
+        profit_potential_score = 92.0
+        profit_potential_label = "High"
+    elif margin_pct >= 20 and est_profit >= 7:
+        profit_potential_score = 74.0
+        profit_potential_label = "Good"
+    elif margin_pct >= 10 and est_profit >= 3:
+        profit_potential_score = 52.0
+        profit_potential_label = "Moderate"
+    else:
+        profit_potential_score = 28.0
+        profit_potential_label = "Thin"
+
+    # Composite winning score favors high demand + low competition + profit.
+    winning_score = _clamp_score((demand_score * 0.45) + (competition_score * 0.35) + (profit_potential_score * 0.20))
+    return {
+        "demand_score": _clamp_score(demand_score),
+        "demand_score_source": demand_source,
+        "competition_score": _clamp_score(competition_score),
+        "sales_to_competition_ratio": ratio,
+        "profit_potential_score": _clamp_score(profit_potential_score),
+        "profit_potential_label": profit_potential_label,
+        "winning_score": winning_score,
+        "winning_score_breakdown": {
+            "demand_45pct": _clamp_score(demand_score),
+            "low_competition_35pct": _clamp_score(competition_score),
+            "profit_potential_20pct": _clamp_score(profit_potential_score),
+        },
+        "sales_eligibility": {
+            "minimum_verified_sales_30d": None,  # filled by caller
+            "verified_sales_30d": verified_30d,
+            "verified_sales_available": verified_sales_available,
+            "meets_30d_verified_minimum": (verified_30d is not None and verified_30d >= 0),
+        },
+    }
+
+
+def annotate_winning_product(item: Dict[str, Any], verified_sales_available: bool, min_verified_sales_30d: int) -> Dict[str, Any]:
+    enriched = dict(item)
+    scores = _compute_winning_scores(enriched, verified_sales_available=verified_sales_available)
+    scores["sales_eligibility"]["minimum_verified_sales_30d"] = int(min_verified_sales_30d)
+    scores["sales_eligibility"]["meets_30d_verified_minimum"] = bool(
+        verified_sales_available and enriched.get("verified_sales_30d") is not None and int(enriched.get("verified_sales_30d") or 0) >= int(min_verified_sales_30d)
+    )
+    enriched.update(scores)
+    # Human-friendly sales indicator label (never fabricated).
+    if enriched.get("verified_sales_30d") is not None:
+        enriched["sales_indicator_label"] = f"{int(enriched['verified_sales_30d'])} verified (30d)"
+        enriched["sales_indicator_source"] = "Verified 30-day sales"
+    elif enriched.get("total_listing_sold_qty") is not None:
+        enriched["sales_indicator_label"] = f"{int(enriched['total_listing_sold_qty'])} lifetime sold (30d unverified)"
+        enriched["sales_indicator_source"] = "Estimated indicator / lifetime sold (not 30-day verified)"
+    else:
+        enriched["sales_indicator_label"] = "Unavailable"
+        enriched["sales_indicator_source"] = "Unavailable"
+    return enriched
+
+
 def deduplicate_and_filter_products(
     candidates: List[Dict[str, Any]],
     excluded_ids: Set[str],
@@ -201,16 +337,16 @@ def deduplicate_and_filter_products(
 
         seen_ids.add(eid)
         seen_fps.add(fp)
-        qualified.append(item)
+        qualified.append(annotate_winning_product(item, verified_sales_available=verified_sales_available, min_verified_sales_30d=min_verified_sales_30d))
 
     qualified.sort(
         key=lambda p: (
-            p.get("verified_sales_30d") if p.get("verified_sales_30d") is not None else -1,
-            1 if (p.get("total_listing_sold_qty") is not None and int(p.get("total_listing_sold_qty")) > 0) else 0,
-            p.get("total_listing_sold_qty") if p.get("total_listing_sold_qty") is not None else -1,
-            p.get("tracked_delta_qty") if p.get("tracked_delta_qty") is not None else -1,
-            float(p.get("opportunity_score") or 0.0),
-            float(p.get("seller_feedback_percent") or 0.0),
+            float(p.get("winning_score") or 0.0),
+            float(p.get("demand_score") or 0.0),
+            float(p.get("competition_score") or 0.0),
+            int(p.get("verified_sales_30d") or -1),
+            int(p.get("total_listing_sold_qty") or -1),
+            float(p.get("profit_potential_score") or 0.0),
         ),
         reverse=True,
     )
@@ -543,4 +679,5 @@ def list_discovery_runs(user_id: str, limit: int = 20) -> List[Dict[str, Any]]:
     for r in rows:
         r["verified_sales_available"] = bool(r["verified_sales_available"])
     return rows
+
 

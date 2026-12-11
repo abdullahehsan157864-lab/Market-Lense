@@ -1,9 +1,9 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Market Lens — Commercial eBay USA Seller Analytics</title>
+  <title>Market Lens â€” Commercial eBay USA Seller Analytics</title>
   <link rel="icon" type="image/svg+xml" href="/static/assets/logo.svg" />
   <link rel="stylesheet" href="/static/css/styles.css?v=20261206b" />
 </head>
@@ -139,7 +139,7 @@
         </div>
         <div class="form-group">
           <label for="login-password">Password</label>
-          <input id="login-password" type="password" required placeholder="••••••••" autocomplete="current-password" />
+          <input id="login-password" type="password" required placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢" autocomplete="current-password" />
         </div>
         <button type="submit" class="btn btn-primary btn-full">Sign In to Dashboard</button>
       </form>
@@ -513,30 +513,74 @@
           </div>
         </section>
 
-        <!-- 3. TITLE BUILDER -->
+                <!-- 3. TITLE BUILDER -->
         <section id="sec-title-builder" class="module-section">
           <div class="grid-2">
             <div class="card">
               <div class="card-header">
-                <h3>eBay SEO Title Analyzer &amp; Builder</h3>
-                <span class="badge info">Max 80 Characters</span>
+                <div>
+                  <h3>eBay SEO Title Analyzer &amp; Builder</h3>
+                  <span class="badge info">Max 80 Characters • Customizable</span>
+                </div>
               </div>
               <form id="tb-form">
                 <div class="form-group">
                   <label for="tb-seed">Product Title or Core Keywords</label>
-                  <input id="tb-seed" type="text" required placeholder="e.g., WOW HOT! Silicone Air Fryer Liners Reusable Basket Nonstick FREE SHIPPING" />
+                  <input id="tb-seed" type="text" required placeholder="e.g., Silicone Air Fryer Liners Reusable Basket Nonstick 8 Inch" />
                   <div class="char-meter">
                     <span>Current Length: <strong id="tb-char-count">0</strong> / 80 chars</span>
                     <span id="tb-char-status" class="badge ok">Within Limit</span>
                   </div>
                 </div>
+                <div class="form-row-inline">
+                  <div class="form-group" style="flex:1;min-width:220px;">
+                    <label for="tb-primary">Primary Keyword (highest priority)</label>
+                    <input id="tb-primary" type="text" placeholder="e.g., silicone air fryer liners" />
+                  </div>
+                  <div class="form-group" style="flex:1;min-width:220px;">
+                    <label for="tb-product-type">Product Type</label>
+                    <input id="tb-product-type" type="text" placeholder="e.g., basket liners" />
+                  </div>
+                </div>
+                <div class="form-row-inline">
+                  <div class="form-group" style="flex:1;min-width:220px;">
+                    <label for="tb-secondary">Secondary Keywords (comma separated)</label>
+                    <input id="tb-secondary" type="text" placeholder="e.g., reusable, heat resistant, nonstick" />
+                  </div>
+                  <div class="form-group" style="flex:1;min-width:220px;">
+                    <label for="tb-features">Important Features (comma separated)</label>
+                    <input id="tb-features" type="text" placeholder="e.g., dishwasher safe, BPA free" />
+                  </div>
+                </div>
+                <div class="form-row-inline">
+                  <div class="form-group" style="flex:1;min-width:140px;">
+                    <label for="tb-brand">Brand (only if real)</label>
+                    <input id="tb-brand" type="text" placeholder="Optional" />
+                  </div>
+                  <div class="form-group" style="flex:1;min-width:140px;">
+                    <label for="tb-material">Material</label>
+                    <input id="tb-material" type="text" placeholder="e.g., silicone" />
+                  </div>
+                  <div class="form-group" style="flex:1;min-width:120px;">
+                    <label for="tb-size">Size</label>
+                    <input id="tb-size" type="text" placeholder="e.g., 8 inch" />
+                  </div>
+                  <div class="form-group" style="flex:1;min-width:120px;">
+                    <label for="tb-color">Color</label>
+                    <input id="tb-color" type="text" placeholder="e.g., black" />
+                  </div>
+                </div>
                 <div class="form-group">
-                  <label for="tb-refs">Optional Competitor eBay Titles (one per line — analyzed alongside live eBay API)</label>
-                  <textarea id="tb-refs" rows="5" placeholder="Paste real eBay Home & Kitchen competitor titles here (optional if eBay API is connected)..."></textarea>
+                  <label for="tb-buyer-intent">Target Buyer / Search Intent (optional)</label>
+                  <input id="tb-buyer-intent" type="text" placeholder="e.g., for Ninja air fryer, home kitchen baking" />
+                </div>
+                <div class="form-group">
+                  <label for="tb-refs">Optional Competitor eBay Titles (one per line â€” analyzed alongside live eBay API)</label>
+                  <textarea id="tb-refs" rows="5" placeholder="Paste real eBay competitor titles here (optional if eBay API is connected)..."></textarea>
                 </div>
                 <div class="form-row-inline">
                   <label class="checkbox-label">
-                    <input id="tb-live" type="checkbox" checked /> Pull live eBay Home &amp; Kitchen titles when API is configured
+                    <input id="tb-live" type="checkbox" checked /> Pull live eBay titles when API is configured
                   </label>
                   <button id="btn-tb-run" type="submit" class="btn btn-primary">Generate SEO Titles</button>
                 </div>
@@ -570,8 +614,7 @@
             <div id="tb-suggestions-list" class="suggestions-list"></div>
           </div>
         </section>
-
-        <!-- 4. PROFIT CALCULATOR -->
+<!-- 4. PROFIT CALCULATOR -->
         <section id="sec-profit-calculator" class="module-section">
           <div class="grid-2">
             <div class="card">
@@ -604,7 +647,7 @@
                   <input id="pc-fvf" type="number" step="0.05" min="0" max="50" value="13.6" />
                 </div>
                 <div class="form-group">
-                  <label for="pc-order-fee">Per-Order Fee ($ — blank = auto $0.30/$0.40)</label>
+                  <label for="pc-order-fee">Per-Order Fee ($ â€” blank = auto $0.30/$0.40)</label>
                   <input id="pc-order-fee" type="number" step="0.01" min="0" placeholder="Auto ($0.40)" />
                 </div>
                 <div class="form-group">
@@ -670,9 +713,9 @@
           <div class="card">
             <div class="winning-hero" style="background:none;padding:0;border:none;box-shadow:none;">
               <div>
-                <span class="badge info">Automated Discovery &bull; eBay USA All Categories</span>
+                <span class="badge info">Automated Discovery &bull; eBay USA Category-Scoped</span>
                 <h3>100 Winning Products Engine</h3>
-                <p>Select your Category and Subcategory, exclude Private Label items, and target proven products with &ge;50 sales (strictly separating last-30-days <code>lastSoldDate</code> sales from Browse <code>getItem</code> lifetime sold counts). Previously viewed and saved products are automatically excluded on every new search.</p>
+                <p>Select a Category and Subcategory to search <strong>only that eBay category</strong>. Finds up to <strong>100</strong> high-demand, low-competition products with <strong>&ge;15 verified sales in the last 30 days</strong> (when verified sales data is available). Previously viewed and saved products are automatically excluded on every new search. No fake products are added.</p>
               </div>
               <div class="winning-hero-actions">
                 <button id="btn-winning-search" class="btn btn-primary btn-lg" type="button">&#9733; Search 100 Winning Products</button>
@@ -693,16 +736,16 @@
                   <option value="all">All Subcategories</option>
                 </select>
               </div>
-              <div class="form-group" style="flex:0 1 160px;">
-                <label for="wp-min-sales">Min Proven Sales</label>
-                <input id="wp-min-sales" type="number" min="1" max="500" value="50" />
+              <div class="form-group" style="flex:0 1 180px;">
+                <label for="wp-min-sales">Min Verified Sales (30d)</label>
+                <input id="wp-min-sales" type="number" min="1" max="500" value="15" />
               </div>
-              <div class="form-group" style="justify-content:center;flex:1 1 220px;">
+              <div class="form-group" style="justify-content:center;flex:1 1 260px;">
                 <label class="checkbox-label">
                   <input id="wp-exclude-pl" type="checkbox" checked /> Exclude Private Label Listings
                 </label>
                 <label class="checkbox-label">
-                  <input id="wp-strict-30d" type="checkbox" /> Strict Last-30-Days Only (Insights API)
+                  <input id="wp-strict-30d" type="checkbox" /> Strict Last-30-Days Only (verified sales source required)
                 </label>
               </div>
             </div>
@@ -1089,7 +1132,7 @@
           </div>
         </section>
 
-        <!-- 8. SETTINGS (Tool Preferences Only — Server API Credentials Locked) -->
+        <!-- 8. SETTINGS (Tool Preferences Only â€” Server API Credentials Locked) -->
         <section id="sec-settings" class="module-section">
           <div class="grid-2">
             <div class="card">
@@ -1204,3 +1247,5 @@
   <script src="/static/js/app.js?v=20261207g"></script>
 </body>
 </html>
+
+

@@ -573,11 +573,22 @@
     if (!seed) return;
     const refs = $("tb-refs").value.split("\n").map((s) => s.trim()).filter(Boolean);
     try {
+      const secondary = ($("tb-secondary")?.value || "").split(",").map((s) => s.trim()).filter(Boolean);
+      const features = ($("tb-features")?.value || "").split(",").map((s) => s.trim()).filter(Boolean);
       const res = await MarketLensAPI.post("/api/title-builder/analyze", {
         seed_input: seed,
         reference_titles: refs.length ? refs : null,
         use_live_ebay_data: $("tb-live").checked,
         max_variations: 5,
+        primary_keyword: ($("tb-primary")?.value || "").trim() || null,
+        secondary_keywords: secondary.length ? secondary : null,
+        brand: ($("tb-brand")?.value || "").trim() || null,
+        product_type: ($("tb-product-type")?.value || "").trim() || null,
+        key_features: features.length ? features : null,
+        material: ($("tb-material")?.value || "").trim() || null,
+        size: ($("tb-size")?.value || "").trim() || null,
+        color: ($("tb-color")?.value || "").trim() || null,
+        target_buyer: ($("tb-buyer-intent")?.value || "").trim() || null,
       });
 
       $("tb-empty-intel").classList.add("hidden");
@@ -783,43 +794,64 @@
   function renderWinningGrid(data) {
     state.currentWinningProducts = data.products || [];
     $("wp-results-meta-bar").classList.remove("hidden");
-    $("wp-freshness").textContent = `Found ${data.qualifying_count} qualifying products • Source: ${data.data_source} • Freshness Timestamp: ${data.completed_at || data.created_at}`;
+    $("wp-freshness").textContent = `Showing ${data.products.length} of ${data.qualifying_count} qualifying products (max 100, single page) | Min verified 30d sales: ${data.min_verified_sales_30d ?? 15} | Source: ${data.data_source} | Freshness: ${data.completed_at || data.created_at || "-"}`;
 
     const grid = $("wp-grid");
     if (!state.currentWinningProducts.length) {
-      grid.innerHTML = `<div class="empty-state card" style="grid-column: 1 / -1;"><h3>No Qualifying Products Found</h3><p>No unseen Home &amp; Kitchen products met the criteria on this run. Never padded with fake items.</p></div>`;
+      grid.innerHTML = `<div class="empty-state card" style="grid-column: 1 / -1;"><h3>No Qualifying Products Found</h3><p>No unseen products in the selected category met the criteria. Results are never padded with fake items.</p></div>`;
       $("wp-pagination").classList.add("hidden");
       return;
     }
 
-    grid.innerHTML = state.currentWinningProducts.map((p, idx) => `
+    grid.innerHTML = state.currentWinningProducts.map((p, idx) => {
+      const salesLabel = p.sales_indicator_label || (p.verified_sales_30d != null ? `${p.verified_sales_30d} verified (30d)` : (p.total_listing_sold_qty != null ? `${p.total_listing_sold_qty} lifetime sold (30d unverified)` : "Unavailable"));
+      const salesSource = p.sales_indicator_source || (p.verified_sales_30d != null ? "Verified 30-day sales" : "Estimated indicator / unavailable");
+      const demandScore = p.demand_score != null ? Number(p.demand_score).toFixed(1) : "-";
+      const compScore = p.competition_score != null ? Number(p.competition_score).toFixed(1) : "-";
+      const profitPotential = p.profit_potential_label || (p.estimated_unit_profit > 0 ? "Estimated" : "N/A");
+      const activeComp = p.active_listings_count != null ? Number(p.active_listings_count).toLocaleString() : "-";
+      return `
       <article class="product-card">
         <div class="product-card-img-wrap">
           <img src="${esc(p.image_url || "")}" alt="${esc(p.title)}" onerror="this.style.visibility='hidden'" />
         </div>
         <div class="product-card-body">
-          <a class="prod-title-link" href="${esc(p.item_web_url)}" target="_blank" rel="noopener">${esc(p.title)}</a>
+          <a class="prod-title-link" href="${esc(p.item_web_url || "#")}" target="_blank" rel="noopener">${esc(p.title || "Untitled listing")}</a>
           <div class="badge-row">
             <span class="badge neutral">${esc(p.category_name || "eBay USA")}</span>
             <span class="badge ${p.is_private_label ? "warn" : "ok"}">${esc(p.brand_type || "Standard")}</span>
+            <span class="badge info">Demand ${demandScore}/100</span>
           </div>
           <div class="product-card-metrics">
-            <div class="metric-kv"><span>Price</span><strong>$${Number(p.price_usd).toFixed(2)}</strong></div>
-            <div class="metric-kv"><span>30d / 90d Sold</span><strong>${p.sales_by_window ? `${p.sales_by_window["30"] ?? 0} (30d) • ${p.sales_by_window["90"] ?? 0} (90d)` : (p.verified_sales_30d != null ? `${p.verified_sales_30d} (30d)` : "Total Sold Only")}</strong></div>
-            <div class="metric-kv"><span>Live Sold (getItem)</span><strong>${p.total_listing_sold_qty != null ? p.total_listing_sold_qty : "Not exposed"}</strong></div>
-            <div class="metric-kv"><span>Competition</span><strong>${esc(p.competition_level || "-")}</strong></div>
-            <div class="metric-kv"><span>Total Sales Value</span><strong>${p.estimated_monthly_revenue != null ? "$" + Number(p.estimated_monthly_revenue).toFixed(0) : (p.lifetime_revenue_usd != null ? "$" + Number(p.lifetime_revenue_usd).toFixed(0) : "N/A")}</strong></div>
-            <div class="metric-kv"><span>Est. Profit</span><strong>$${Number(p.estimated_unit_profit || 0).toFixed(2)}</strong></div>
-            <div class="metric-kv"><span>Opportunity</span><strong>${p.opportunity_score ?? "-"}/100</strong></div>
-            <div class="metric-kv"><span>Listing Age</span><strong>${p.listing_age_days != null ? `${p.listing_age_days}d` : esc((p.last_researched_at || "").slice(0, 10))}</strong></div>
+            <div class="metric-kv"><span>eBay Price</span><strong>$${Number(p.price_usd || 0).toFixed(2)}</strong></div>
+            <div class="metric-kv"><span>Sales (30d / indicator)</span><strong>${esc(salesLabel)}</strong></div>
+            <div class="metric-kv"><span>Active Competition</span><strong>${activeComp} (${esc(p.competition_level || "-")})</strong></div>
+            <div class="metric-kv"><span>Demand Score</span><strong>${demandScore}/100</strong></div>
+            <div class="metric-kv"><span>Competition Score</span><strong>${compScore}/100</strong></div>
+            <div class="metric-kv"><span>Profit Potential</span><strong>${esc(profitPotential)}${p.estimated_unit_profit != null ? ` ($${Number(p.estimated_unit_profit).toFixed(2)})` : ""}</strong></div>
+            <div class="metric-kv"><span>Sales/Comp Ratio</span><strong>${p.sales_to_competition_ratio != null ? Number(p.sales_to_competition_ratio).toFixed(3) : "N/A"}</strong></div>
+            <div class="metric-kv"><span>Data Source</span><strong title="${esc(salesSource)}">${esc((p.sales_data_source || salesSource).slice(0, 28))}</strong></div>
           </div>
           <div class="product-card-actions">
             <button class="btn btn-primary btn-sm" style="flex:1" data-detail-wp="${idx}">Research View</button>
             <button class="btn btn-secondary btn-sm" data-save-wp="${idx}">Save</button>
+            <a class="btn btn-ghost btn-sm" href="${esc(p.item_web_url || "#")}" target="_blank" rel="noopener">eBay</a>
           </div>
         </div>
-      </article>
-    `).join("");
+      </article>`;
+    }).join("");
+
+    // Single-page display (up to 100). Hide pagination controls.
+    $("wp-pagination").classList.add("hidden");
+    $("wp-page-info").textContent = `Showing ${state.currentWinningProducts.length} products (single page)`;
+
+    grid.querySelectorAll("[data-detail-wp]").forEach((btn) => {
+      btn.addEventListener("click", () => openProductModal(state.currentWinningProducts[Number(btn.dataset.detailWp)]));
+    });
+    grid.querySelectorAll("[data-save-wp]").forEach((btn) => {
+      btn.addEventListener("click", () => saveProductToAccount(state.currentWinningProducts[Number(btn.dataset.saveWp)], btn));
+    });
+  }
 
     grid.querySelectorAll("[data-detail-wp]").forEach((b) =>
       b.addEventListener("click", () => openProductModal(state.currentWinningProducts[Number(b.dataset.detailWp)]))

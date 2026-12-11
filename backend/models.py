@@ -1,5 +1,5 @@
-"""
-Market Lens — Pydantic Schemas & Data Provenance Models
+﻿"""
+Market Lens â€” Pydantic Schemas & Data Provenance Models
 """
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field, validator
@@ -57,6 +57,15 @@ class TitleBuilderRequest(BaseModel):
     )
     use_live_ebay_data: bool = Field(True)
     max_variations: int = Field(5, ge=1, le=10)
+    primary_keyword: Optional[str] = Field(None, max_length=120)
+    secondary_keywords: Optional[List[str]] = Field(None, description="Optional secondary keywords to include")
+    brand: Optional[str] = Field(None, max_length=80)
+    product_type: Optional[str] = Field(None, max_length=120)
+    key_features: Optional[List[str]] = Field(None, description="Important features/specs to include when relevant")
+    material: Optional[str] = Field(None, max_length=80)
+    size: Optional[str] = Field(None, max_length=60)
+    color: Optional[str] = Field(None, max_length=60)
+    target_buyer: Optional[str] = Field(None, max_length=120, description="Target buyer/search intent")
 
 
 class ProfitCalculatorRequest(BaseModel):
@@ -95,3 +104,4 @@ class ExportRequest(BaseModel):
     products: Optional[List[Dict[str, Any]]] = None
     format: str = Field("csv", description="csv or xlsx")
     filename_prefix: str = Field("market_lens_research")
+
