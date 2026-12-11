@@ -44,10 +44,42 @@ def _title_fingerprint(title: str) -> str:
     return hashlib.md5(core.encode("utf-8")).hexdigest()
 
 
+def ensure_global_seen_table() -> None:
+    """Create permanent global Winning Products memory table for older DBs (safe, idempotent)."""
+    with db_session() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS winning_discovery_seen (
+                user_id TEXT NOT NULL,
+                ebay_item_id TEXT NOT NULL,
+                first_seen_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL,
+                source_run_id TEXT DEFAULT '',
+                source_category_label TEXT DEFAULT '',
+                title_fingerprint TEXT DEFAULT '',
+                title TEXT DEFAULT '',
+                PRIMARY KEY (user_id, ebay_item_id)
+            )
+        """)
+
+
 def get_previously_displayed_ids(user_id: str) -> Set[str]:
-    """Return ALL item IDs already displayed in winning runs OR saved by this user."""
+    """Return ALL item IDs already discovered in Winning Products (global permanent memory) + saved items."""
+    ensure_global_seen_table()
     ids: Set[str] = set()
     with db_session() as conn:
+        # Backfill global seen table from legacy per-run history (one-time safe merge).
+        conn.execute("""
+            INSERT OR IGNORE INTO winning_discovery_seen
+                (user_id, ebay_item_id, first_seen_at, last_seen_at, source_run_id, source_category_label, title_fingerprint, title)
+            SELECT user_id, ebay_item_id, MIN(displayed_at), MAX(displayed_at), MIN(run_id), '', '', ''
+            FROM winning_discovery_history
+            WHERE user_id = ?
+            GROUP BY user_id, ebay_item_id
+        """, (user_id,))
+        seen_rows = conn.execute(
+            "SELECT ebay_item_id FROM winning_discovery_seen WHERE user_id = ?",
+            (user_id,),
+        ).fetchall()
         hist_rows = conn.execute(
             "SELECT ebay_item_id FROM winning_discovery_history WHERE user_id = ?",
             (user_id,),
@@ -56,19 +88,22 @@ def get_previously_displayed_ids(user_id: str) -> Set[str]:
             "SELECT ebay_item_id FROM saved_products WHERE user_id = ?",
             (user_id,),
         ).fetchall()
-    for r in hist_rows:
-        if r["ebay_item_id"]:
-            ids.add(str(r["ebay_item_id"]))
-    for r in saved_rows:
-        if r["ebay_item_id"]:
-            ids.add(str(r["ebay_item_id"]))
+    for rows in (seen_rows, hist_rows, saved_rows):
+        for r in rows:
+            if r["ebay_item_id"]:
+                ids.add(str(r["ebay_item_id"]))
     return ids
 
 
 def get_previously_displayed_fingerprints(user_id: str, max_runs: int = 25) -> Set[str]:
-    """Collect title fingerprints from saved products and prior winning discovery runs."""
+    """Collect title fingerprints from global seen memory, saved products, and recent runs (anti-duplicate)."""
+    ensure_global_seen_table()
     fps: Set[str] = set()
     with db_session() as conn:
+        seen_rows = conn.execute(
+            "SELECT title_fingerprint, title FROM winning_discovery_seen WHERE user_id = ?",
+            (user_id,),
+        ).fetchall()
         saved_rows = conn.execute(
             "SELECT product_snapshot_json FROM saved_products WHERE user_id = ?",
             (user_id,),
@@ -83,6 +118,15 @@ def get_previously_displayed_fingerprints(user_id: str, max_runs: int = 25) -> S
             (user_id, max_runs),
         ).fetchall()
 
+    for r in seen_rows:
+        try:
+            fp = (r["title_fingerprint"] or "").strip()
+            if fp:
+                fps.add(fp)
+            elif r["title"]:
+                fps.add(_title_fingerprint(r["title"]))
+        except Exception:
+            pass
     for r in saved_rows:
         try:
             snap = json.loads(r["product_snapshot_json"] or "{}")
@@ -576,16 +620,45 @@ async def execute_winning_products_run(
         )
         final_products = apply_sales_velocity_to_list(final_products, record_snapshot=True)
 
-        # Record displayed IDs so future runs always discover new unseen products
+        # Record displayed IDs in permanent global memory so future runs (any category/keyword) never re-show them.
         now = utc_now_iso()
+        ensure_global_seen_table()
         with db_session() as conn:
             for prod in final_products:
+                eid = str(prod.get("ebay_item_id") or "").strip()
+                if not eid:
+                    continue
+                title = str(prod.get("title") or "")
+                fp = _title_fingerprint(title)
                 conn.execute(
                     """
                     INSERT OR IGNORE INTO winning_discovery_history (user_id, run_id, ebay_item_id, displayed_at)
                     VALUES (?, ?, ?, ?)
                     """,
-                    (user_id, run_id, prod["ebay_item_id"], now),
+                    (user_id, run_id, eid, now),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO winning_discovery_seen
+                        (user_id, ebay_item_id, first_seen_at, last_seen_at, source_run_id, source_category_label, title_fingerprint, title)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(user_id, ebay_item_id) DO UPDATE SET
+                        last_seen_at = excluded.last_seen_at,
+                        source_run_id = excluded.source_run_id,
+                        source_category_label = CASE
+                            WHEN winning_discovery_seen.source_category_label = '' THEN excluded.source_category_label
+                            ELSE winning_discovery_seen.source_category_label
+                        END,
+                        title_fingerprint = CASE
+                            WHEN winning_discovery_seen.title_fingerprint = '' THEN excluded.title_fingerprint
+                            ELSE winning_discovery_seen.title_fingerprint
+                        END,
+                        title = CASE
+                            WHEN winning_discovery_seen.title = '' THEN excluded.title
+                            ELSE winning_discovery_seen.title
+                        END
+                    """,
+                    (user_id, eid, now, now, run_id, category_label, fp, title[:300]),
                 )
 
         source_str = " + ".join(sorted(data_sources_used)) or "eBay Browse API v1"

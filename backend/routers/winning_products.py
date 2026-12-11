@@ -146,16 +146,18 @@ def export_winning_run(
 
 @router.delete("/history")
 def reset_discovery_seen_history(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
-    """Allow a user to clear their previously shown product IDs to rediscover the full catalog."""
+    """Clear local run-display history only. Global permanent duplicate-memory is preserved to prevent repeats."""
     with db_session() as conn:
         cur = conn.execute(
             "DELETE FROM winning_discovery_history WHERE user_id = ?",
             (current_user["id"],),
         )
+    # Intentionally do NOT clear winning_discovery_seen (global permanent dedupe memory).
     return {
         "status": "cleared",
         "cleared_product_ids": cur.rowcount,
-        "message": "Discovery exclusion history cleared.",
+        "global_dedupe_memory_preserved": True,
+        "message": "Run display history cleared. Global duplicate-prevention memory was preserved.",
     }
 
 

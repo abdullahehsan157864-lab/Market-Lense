@@ -798,7 +798,7 @@
 
     const grid = $("wp-grid");
     if (!state.currentWinningProducts.length) {
-      grid.innerHTML = `<div class="empty-state card" style="grid-column: 1 / -1;"><h3>No Qualifying Products Found</h3><p>No unseen products in the selected category met the criteria. Results are never padded with fake items.</p></div>`;
+      grid.innerHTML = `<div class="empty-state card" style="grid-column: 1 / -1;"><h3>No Qualifying Products Found</h3><p>No unseen products in the selected category met the criteria. Results are never padded with fake items. Showing ${data.qualifying_count || 0} qualifying products.</p></div>`;
       $("wp-pagination").classList.add("hidden");
       return;
     }
@@ -841,9 +841,9 @@
       </article>`;
     }).join("");
 
-    // Single-page display (up to 100). Hide pagination controls.
-    $("wp-pagination").classList.add("hidden");
-    $("wp-page-info").textContent = `Showing ${state.currentWinningProducts.length} products (single page)`;
+    // Single-page display (up to 100). No Next/Prev pagination controls.
+    const pg = $("wp-pagination");
+    if (pg) pg.classList.add("hidden");
 
     grid.querySelectorAll("[data-detail-wp]").forEach((btn) => {
       btn.addEventListener("click", () => openProductModal(state.currentWinningProducts[Number(btn.dataset.detailWp)]));

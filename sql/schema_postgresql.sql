@@ -105,6 +105,19 @@ CREATE TABLE IF NOT EXISTS winning_discovery_history (
     UNIQUE(user_id, run_id, ebay_item_id)
 );
 
+-- Global permanent Winning Products discovery memory (cross-category, cross-keyword, future sessions)
+CREATE TABLE IF NOT EXISTS winning_discovery_seen (
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    ebay_item_id VARCHAR(128) NOT NULL,
+    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    source_run_id TEXT DEFAULT '',
+    source_category_label TEXT DEFAULT '',
+    title_fingerprint TEXT DEFAULT '',
+    title TEXT DEFAULT '',
+    PRIMARY KEY (user_id, ebay_item_id)
+);
+
 CREATE TABLE IF NOT EXISTS api_usage_logs (
     id BIGSERIAL PRIMARY KEY,
     user_id UUID REFERENCES users(id) ON DELETE SET NULL,
@@ -121,4 +134,5 @@ CREATE INDEX IF NOT EXISTS idx_research_user_created ON research_sessions(user_i
 CREATE INDEX IF NOT EXISTS idx_saved_user_created ON saved_products(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_winning_runs_user ON winning_discovery_runs(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_winning_history_user_item ON winning_discovery_history(user_id, ebay_item_id);
+CREATE INDEX IF NOT EXISTS idx_winning_seen_user_item ON winning_discovery_seen(user_id, ebay_item_id);
 CREATE INDEX IF NOT EXISTS idx_api_usage_user_date ON api_usage_logs(user_id, created_at DESC);

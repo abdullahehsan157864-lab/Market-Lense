@@ -1,5 +1,5 @@
-"""
-Market Lens — Database Layer
+﻿"""
+Market Lens â€” Database Layer
 Supports SQLite (WAL mode, foreign keys enabled) for zero-config local execution,
 and PostgreSQL via DATABASE_URL (postgresql://...) for cloud/Docker deployment.
 """
@@ -256,6 +256,33 @@ CREATE TABLE IF NOT EXISTS winning_discovery_history (
     FOREIGN KEY (run_id) REFERENCES winning_discovery_runs(id) ON DELETE CASCADE
 );
 
+-- Global permanent Winning Products discovery memory (cross-category, cross-keyword, future sessions)
+CREATE TABLE IF NOT EXISTS winning_discovery_seen (
+    user_id TEXT NOT NULL,
+    ebay_item_id TEXT NOT NULL,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    source_run_id TEXT DEFAULT '',
+    source_category_label TEXT DEFAULT '',
+    title_fingerprint TEXT DEFAULT '',
+    title TEXT DEFAULT '',
+    PRIMARY KEY (user_id, ebay_item_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- Global permanent Winning Products discovery memory (cross-category, cross-keyword, future sessions)
+CREATE TABLE IF NOT EXISTS winning_discovery_seen (
+    user_id TEXT NOT NULL,
+    ebay_item_id TEXT NOT NULL,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    source_run_id TEXT,
+    source_category_label TEXT DEFAULT '',
+    title_fingerprint TEXT DEFAULT '',
+    PRIMARY KEY (user_id, ebay_item_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS api_usage_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id TEXT,
@@ -390,6 +417,7 @@ CREATE INDEX IF NOT EXISTS idx_research_user_created ON research_sessions(user_i
 CREATE INDEX IF NOT EXISTS idx_saved_user_created ON saved_products(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_winning_runs_user ON winning_discovery_runs(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_winning_history_user_item ON winning_discovery_history(user_id, ebay_item_id);
+CREATE INDEX IF NOT EXISTS idx_winning_seen_user_item ON winning_discovery_seen(user_id, ebay_item_id);
 CREATE INDEX IF NOT EXISTS idx_api_usage_user_date ON api_usage_logs(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ebay_deletion_processed ON ebay_deletion_logs(processed_at DESC);
 CREATE INDEX IF NOT EXISTS idx_item_snapshots_item_time ON item_sales_snapshots(ebay_item_id, captured_at DESC);
@@ -559,3 +587,4 @@ def row_to_dict(row: Optional[Any]) -> Optional[Dict[str, Any]]:
 
 def rows_to_dicts(rows: List[Any]) -> List[Dict[str, Any]]:
     return [dict(r) for r in rows]
+
