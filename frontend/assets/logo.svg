@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="mlGrad" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="55%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="mlGlow" x1="16" y1="14" x2="48" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/>
+      <stop offset="100%" stop-color="#E0F2FE" stop-opacity="0.9"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#mlGrad)"/>
+  <rect x="3" y="3" width="58" height="58" rx="15" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="2"/>
+  <!-- Outer Lens Ring -->
+  <circle cx="29" cy="28" r="14.5" stroke="url(#mlGlow)" stroke-width="3.6" fill="#0F172A" fill-opacity="0.22"/>
+  <!-- Rising Analytics Bars inside the Lens -->
+  <rect x="21.5" y="29" width="3.6" height="7.5" rx="1.4" fill="#93C5FD"/>
+  <rect x="27.2" y="24.5" width="3.6" height="12" rx="1.4" fill="#FFFFFF"/>
+  <rect x="32.9" y="19.5" width="3.6" height="17" rx="1.4" fill="#6EE7B7"/>
+  <!-- Magnifying Handle -->
+  <path d="M40 39L50.5 49.5" stroke="#FFFFFF" stroke-width="4.4" stroke-linecap="round"/>
+  <!-- Accent Spark -->
+  <circle cx="47.5" cy="16.5" r="2.6" fill="#6EE7B7"/>
+</svg>
