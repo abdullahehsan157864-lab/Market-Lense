@@ -355,6 +355,9 @@ def deduplicate_and_filter_products(
         exclude_private_label=exclude_private_label,
     )
 
+    # Exclude exact seen/saved IDs globally. Also exclude title fingerprints that match
+    # previously discovered/saved products (prevents same product resurfacing under new item IDs).
+    # Within-run dedupe also uses fingerprints to avoid duplicate entries in the same result set.
     seen_ids: Set[str] = set()
     seen_fps: Set[str] = set(excluded_fingerprints or set())
     qualified: List[Dict[str, Any]] = []
