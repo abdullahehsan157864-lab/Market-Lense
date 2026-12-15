@@ -127,7 +127,10 @@ async def hunter_search(
         "marketplace": result["marketplace"],
         "marketplace_id": result["marketplace_id"],
         "currency": result["currency"],
+        "sold_30d_source": result.get("sold_30d_source", "unavailable"),
+        "sold_30d_is_estimate": bool(result.get("sold_30d_is_estimate")),
         "sold_qty_note": "Total sold on this listing (all-time) from eBay Browse getItem — NOT last-30-days sales. 'n/a' means eBay did not expose a sold quantity for that listing.",
+        "sold_30d_note": "Sold in last 30 days: 'Real' = eBay Marketplace Insights when enabled/approved; 'Est.' = third-party sold-history estimate (Apify/RapidAPI); 'n/a' = no source had data for that listing. Winning = sold_30d >= 15 in the shown source. Hunter Score blends demand, competition (fewer competing listings scores higher), and lifetime momentum.",
     }
 
 

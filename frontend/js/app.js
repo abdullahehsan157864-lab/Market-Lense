@@ -1654,13 +1654,13 @@ const crCat = $("cr-category");
     if (minSoldRaw !== "") {
       const minSold = Number(minSoldRaw);
       if (Number.isFinite(minSold)) {
-        items = items.filter((p) => p.sold_qty != null && Number(p.sold_qty) >= minSold);
+        items = items.filter((p) => p.sold_30d != null && Number(p.sold_30d) >= minSold);
       }
     }
     const key = state.hunterSortKey;
     if (key) {
       const dir = state.hunterSortDir || 1;
-      const numeric = ["price", "shipping_cost", "total_price", "sold_qty"].includes(key);
+      const numeric = ["price", "shipping_cost", "total_price", "sold_qty", "sold_30d", "competition_listings", "hunter_score"].includes(key);
       items.sort((a, b) => {
         const av = a[key];
         const bv = b[key];
@@ -1703,8 +1703,8 @@ const crCat = $("cr-category");
       const res = await MarketLensAPI.post("/api/product-hunter/search", payload);
       state.hunterResults = res.products || [];
       state.hunterCurrency = res.currency || "USD";
-      state.hunterSortKey = null;
-      state.hunterSortDir = 1;
+      state.hunterSortKey = "hunter_score"; // best products first
+      state.hunterSortDir = -1;
       renderHunterResults(res);
     } catch (err) {
       $("ph-error").textContent = err.message;
@@ -1721,14 +1721,25 @@ const crCat = $("cr-category");
     $("ph-empty").classList.add("hidden");
     $("ph-results-title").textContent = `Hunted Listings (${items.length} shown${res && res.total ? ` of ${Number(res.total).toLocaleString()} matches` : ""})`;
     $("ph-results-meta").textContent = res
-      ? `Marketplace: ${esc(res.marketplace_id || "")} • Source: Official eBay Browse API • Total sold = all-time sold on this listing (NOT last 30 days); n/a = eBay did not expose it.`
+      ? `Marketplace: ${esc(res.marketplace_id || "")} • Source: Official eBay Browse API • Winning = 15+ sold last 30 days • ${res.sold_30d_source === "ebay_insights" ? "Sold (30d): Real (eBay Marketplace Insights)" : (res.sold_30d_source && res.sold_30d_source !== "unavailable") ? `Sold (30d): Est. (${esc(res.sold_30d_source)})` : "Sold (30d): n/a — no 30-day source data for these listings"} • Total sold = all-time (NOT last 30 days).`
       : "";
 
     const tbody = $("ph-table-body");
     if (!items.length) {
-      tbody.innerHTML = `<tr><td colspan="8" class="meta-text">No listings matched. Try a broader keyword, category, price range, or clear the Min Sold filter.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="11" class="meta-text">No listings matched. Try a broader keyword, category, price range, or clear the Min Sold (30d) filter.</td></tr>`;
       return;
     }
+
+    const sold30Cell = (p) => {
+      if (p.sold_30d == null) return `<span class="meta-text">n/a</span>`;
+      const src = p.sold_30d_source || "unavailable";
+      const tag = src === "ebay_insights"
+        ? `<span class="badge ok">Real</span>`
+        : (p.sold_30d_is_estimate || src === "apify" || src === "rapidapi")
+          ? `<span class="badge info">Est. ${esc(src)}</span>`
+          : `<span class="meta-text">${esc(src)}</span>`;
+      return `<strong>${Number(p.sold_30d).toLocaleString()}</strong> ${tag}`;
+    };
 
     tbody.innerHTML = items.map((p, idx) => `
       <tr>
@@ -1742,6 +1753,9 @@ const crCat = $("cr-category");
         <td>${hunterMoney(p.shipping_cost, p.currency)}</td>
         <td><strong>${hunterMoney(p.total_price, p.currency)}</strong></td>
         <td>${p.sold_qty != null ? `<strong>${Number(p.sold_qty).toLocaleString()}</strong>` : `<span class="meta-text">n/a</span>`}</td>
+        <td>${sold30Cell(p)}</td>
+        <td>${p.competition_listings != null ? Number(p.competition_listings).toLocaleString() : `<span class="meta-text">n/a</span>`}</td>
+        <td>${p.hunter_score != null ? `<strong>${esc(String(p.hunter_score))}</strong>` : `<span class="meta-text">n/a</span>`}${p.is_winning ? ` <span class="badge ok">Winning${p.sold_30d_is_estimate ? " (est.)" : ""}</span>` : ""}</td>
         <td>${esc(p.seller_name || "N/A")}${p.seller_feedback_percent != null ? ` <span class="meta-text">(${esc(String(p.seller_feedback_percent))}%)</span>` : ""}</td>
         <td>${esc(p.condition || "Unknown")}</td>
         <td>
@@ -1884,11 +1898,17 @@ const crCat = $("cr-category");
   function downloadHunterCsv() {
     const items = hunterVisibleProducts();
     if (!items.length) return toast("Run a hunt first — there is nothing to download yet.", "error");
-    const header = ["Title", "eBay URL", "Price", "Currency", "Shipping", "Total Price", "Total sold on this listing", "Seller", "Seller feedback %", "Condition", "eBay Item ID"];
+    const header = ["Title", "eBay URL", "Price", "Currency", "Shipping", "Total Price", "Total sold on this listing", "Sold last 30 days", "Sold 30d source", "Competing listings", "Hunter Score", "Winning", "Seller", "Seller feedback %", "Condition", "eBay Item ID"];
     const escCsv = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
     const rows = items.map((p) => [
       p.title, p.item_url, p.price, p.currency, p.shipping_cost, p.total_price,
-      p.sold_qty != null ? p.sold_qty : "n/a", p.seller_name || "", p.seller_feedback_percent ?? "", p.condition || "", p.ebay_item_id,
+      p.sold_qty != null ? p.sold_qty : "n/a",
+      p.sold_30d != null ? p.sold_30d : "n/a",
+      p.sold_30d_source || "unavailable",
+      p.competition_listings != null ? p.competition_listings : "n/a",
+      p.hunter_score != null ? p.hunter_score : "n/a",
+      p.is_winning ? "yes" : "no",
+      p.seller_name || "", p.seller_feedback_percent ?? "", p.condition || "", p.ebay_item_id,
     ].map(escCsv).join(","));
     const blob = new Blob([[header.map(escCsv).join(","), ...rows].join("\n")], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);

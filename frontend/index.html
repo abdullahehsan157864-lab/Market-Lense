@@ -403,12 +403,12 @@
             </div>
             <form id="ph-form" class="research-controls">
               <div class="form-group grow-2">
-                <label for="ph-query">Keyword (leave blank for category search)</label>
-                <input id="ph-query" type="text" placeholder="e.g., silicone air fryer liners" />
+                <label for="ph-query">Product Name / Keyword (optional)</label>
+                <input id="ph-query" type="text" placeholder="Optional — leave blank to hunt a whole category" />
               </div>
               <div class="form-group">
-                <label for="ph-category">Category ID (optional)</label>
-                <input id="ph-category" type="text" inputmode="numeric" placeholder="e.g., 20625" />
+                <label for="ph-category">Category ID</label>
+                <input id="ph-category" type="text" inputmode="numeric" placeholder="e.g., 58058 Electronics" />
               </div>
               <div class="form-group">
                 <label for="ph-seller">Competitor Seller Username (optional)</label>
@@ -441,22 +441,21 @@
                 </select>
               </div>
               <div class="form-group">
-                <label for="ph-limit">Results</label>
+                <label for="ph-limit">Result Count</label>
                 <select id="ph-limit">
                   <option value="50">50 listings</option>
-                  <option value="100">100 listings</option>
                   <option value="200">200 listings</option>
                 </select>
               </div>
               <div class="form-group narrow">
-                <label for="ph-min-sold">Min Sold</label>
+                <label for="ph-min-sold">Min Sold (30d)</label>
                 <input id="ph-min-sold" type="number" min="0" placeholder="Any" />
               </div>
               <div class="form-group align-end">
                 <button id="btn-ph-search" type="submit" class="btn btn-primary">Hunt Products</button>
               </div>
             </form>
-            <p class="meta-text" style="margin-top:10px;">Sold counts are the <strong>total sold on this listing</strong> (all-time, from eBay Browse getItem) — <strong>NOT last-30-days sales</strong>. “n/a” means eBay did not expose a sold quantity for that listing.</p>
+            <p class="meta-text" style="margin-top:10px;">Enter a <strong>Category ID</strong> and Product Hunter finds winning products by itself — it pages through eBay until your Result Count is filled with listings that truly belong to that category. A <strong>Winning</strong> product has <strong>15+ sold in the last 30 days</strong>; results are scored on demand + competition (fewer competing listings is better) and sorted best-first. <strong>Sold (30d)</strong> is labeled <strong>Real</strong> when it comes from eBay Marketplace Insights, <strong>Est.</strong> when it comes from the third-party sold-history source, and <strong>n/a</strong> when no source has data. “Total sold on this listing” is the all-time lifetime figure — NOT last-30-days sales.</p>
           </div>
 
           <div id="ph-error" class="alert-banner error hidden"></div>
@@ -486,6 +485,9 @@
                       <th class="ph-sortable" data-ph-sort="shipping_cost">Shipping &#8597;</th>
                       <th class="ph-sortable" data-ph-sort="total_price">Total Price &#8597;</th>
                       <th class="ph-sortable" data-ph-sort="sold_qty">Total sold on this listing &#8597;</th>
+                      <th class="ph-sortable" data-ph-sort="sold_30d">Sold last 30 days &#8597;</th>
+                      <th class="ph-sortable" data-ph-sort="competition_listings">Competing listings &#8597;</th>
+                      <th class="ph-sortable" data-ph-sort="hunter_score">Score &#8597;</th>
                       <th class="ph-sortable" data-ph-sort="seller_name">Seller &#8597;</th>
                       <th class="ph-sortable" data-ph-sort="condition">Condition &#8597;</th>
                       <th>Actions</th>

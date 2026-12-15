@@ -9,6 +9,15 @@ Official eBay Buy Browse API v1 only (no scraping):
 - Sold quantity: GET /buy/browse/v1/item/{id} ->
   estimatedAvailabilities[0].estimatedSoldQuantity (TOTAL sold on the listing,
   explicitly NOT a last-30-days figure). Missing value stays None -> UI shows "n/a", never 0.
+- Paging: pages through Browse results (100/page, offset a multiple of limit) until the
+  requested Result Count (50/200) of category-matching listings is collected or eBay is exhausted.
+- Category strictness: when a category ID is given, listings whose Browse `categories`
+  do not include that ID are excluded (never return unrelated products).
+- Winning metrics (category-first hunting): top lifetime-sold candidates are enriched with
+  sold-in-last-30-days from the best available source — real eBay Marketplace Insights when
+  enabled/approved, otherwise the existing Apify/RapidAPI sold-history helper (labeled estimate).
+  Competition = Browse title-search total for the same product. Each item gets a Hunter Score
+  (demand + competition + lifetime momentum) and an is_winning flag (sold_30d >= 15).
 - At most 8 parallel getItem requests; search results cached ~10 min, item details ~30 min.
 - Every request sends X-EBAY-C-MARKETPLACE-ID for the requested marketplace.
 """
@@ -88,6 +97,11 @@ def normalize_hunter_summary(raw: Dict[str, Any]) -> Dict[str, Any]:
     if not image_url and raw.get("thumbnailImages"):
         image_url = (raw["thumbnailImages"][0] or {}).get("imageUrl") or ""
 
+    categories = [
+        str(c.get("categoryId"))
+        for c in (raw.get("categories") or [])
+        if isinstance(c, dict) and c.get("categoryId")
+    ]
     return {
         "ebay_item_id": str(raw.get("itemId") or ""),
         "title": str(raw.get("title") or "").strip(),
@@ -97,10 +111,17 @@ def normalize_hunter_summary(raw: Dict[str, Any]) -> Dict[str, Any]:
         "shipping_cost": shipping_cost,
         "total_price": round(price + shipping_cost, 2),
         "currency": currency,
-        "sold_qty": None,  # filled by getItem enrichment; None renders as "n/a"
+        "sold_qty": None,  # lifetime total via getItem; None renders as "n/a"
+        "sold_30d": None,  # filled by winning-metrics enrichment when a real/estimate source has data
+        "sold_30d_source": "unavailable",  # ebay_insights (real) | apify/rapidapi (estimate) | unavailable
+        "sold_30d_is_estimate": False,
+        "competition_listings": None,  # Browse title-search total for the same product
+        "hunter_score": None,
+        "is_winning": False,  # sold_30d >= 15
         "seller_name": seller.get("username"),
         "seller_feedback_percent": feedback_pct,
         "condition": raw.get("condition") or "Unknown",
+        "categories": categories,
     }
 
 
@@ -115,6 +136,52 @@ def parse_sold_qty(raw_detail: Dict[str, Any]) -> Optional[int]:
             except (TypeError, ValueError):
                 return None
     return None
+
+
+def legacy_item_key(ebay_item_id: Any) -> str:
+    """Last pipe segment digits (Browse 'v1|226|12345' -> '12345'); '' when none found."""
+    raw = str(ebay_item_id or "")
+    tail = raw.split("|")[-1]
+    digits = re.sub(r"\D", "", tail)
+    return digits
+
+
+def belongs_to_category(item: Dict[str, Any], wanted_category_ids: Any) -> bool:
+    """Strict category membership from the Browse summary's own categories list."""
+    wanted = {str(c).strip() for c in (wanted_category_ids or []) if str(c).strip()}
+    if not wanted:
+        return True
+    cats = {str(c) for c in (item.get("categories") or [])}
+    return bool(cats & wanted)
+
+
+def compute_hunter_score(item: Dict[str, Any]) -> float:
+    """
+    Hunter Score 0-100 from demand + competition + lifetime momentum.
+    - Demand (0-50): sold_30d when available (>=50→50, >=25→42, >=15→34, >=5→20, else 6);
+      otherwise lifetimesold proxy capped at 30 (marked by sold_30d_source='unavailable').
+    - Competition (0-35): fewer competing listings scores higher (<=20→35 ... >400→6); unknown → 10.
+    - Momentum (0-15): lifetime sold signal, min(15, lifetime/20).
+    """
+    sold30 = item.get("sold_30d")
+    lifetime = item.get("sold_qty")
+    if sold30 is not None:
+        s30 = int(sold30)
+        demand_pts = 50.0 if s30 >= 50 else 42.0 if s30 >= 25 else 34.0 if s30 >= 15 else 20.0 if s30 >= 5 else 6.0
+    elif lifetime is not None:
+        demand_pts = min(30.0, 4.0 + int(lifetime) / 10.0)
+    else:
+        demand_pts = 0.0
+
+    comp = item.get("competition_listings")
+    if comp is None:
+        comp_pts = 10.0
+    else:
+        c = int(comp)
+        comp_pts = 35.0 if c <= 20 else 28.0 if c <= 60 else 20.0 if c <= 150 else 12.0 if c <= 400 else 6.0
+
+    momentum_pts = min(15.0, int(lifetime) / 20.0) if lifetime is not None else 0.0
+    return round(demand_pts + comp_pts + momentum_pts, 1)
 
 
 class ProductHunterService:
@@ -242,6 +309,125 @@ class ProductHunterService:
 
         await asyncio.gather(*[_fetch(it) for it in items if it.get("ebay_item_id")])
 
+    async def _enrich_winning_metrics(
+        self,
+        items: List[Dict[str, Any]],
+        query: Optional[str],
+        category_id: Optional[str],
+        seller_username: Optional[str],
+        marketplace_id: str,
+        language: str,
+        user_id: Optional[str],
+    ) -> Dict[str, str]:
+        """
+        Enrich top lifetime-sold candidates with competition counts and sold-in-last-30-days.
+        Best available source wins: real eBay Marketplace Insights (when enabled) first,
+        else the existing Apify/RapidAPI sold-history helper aggregated per listing (estimate).
+        Returns {"source": ..., "is_estimate": "true"/"false"} describing what was assigned.
+        """
+        outcome = {"source": "unavailable", "is_estimate": "false"}
+        if not items:
+            return outcome
+
+        ranked = sorted(
+            items,
+            key=lambda it: (it.get("sold_qty") is not None, int(it.get("sold_qty") or 0)),
+            reverse=True,
+        )
+        candidates = ranked[:40]
+
+        # --- Competition: Browse title-search total for the same product (cached) ---
+        sem = asyncio.Semaphore(MAX_PARALLEL_ITEM_REQUESTS)
+        search_url = EBAY_ENDPOINTS[self.auth.env]["browse_search"]
+
+        async def _competition(item: Dict[str, Any]) -> None:
+            async with sem:
+                title_q = str(item.get("title") or "").strip()[:80]
+                if not title_q:
+                    return
+                try:
+                    payload = await self._get_json(
+                        search_url,
+                        {"q": title_q, "limit": 1, "offset": 0},
+                        marketplace_id,
+                        language,
+                        cache_prefix=f"ph_comp:{marketplace_id}",
+                        ttl_seconds=SEARCH_CACHE_TTL_SECONDS,
+                        user_id=user_id,
+                        api_name="Product Hunter Competition",
+                    )
+                    total = payload.get("total")
+                    item["competition_listings"] = int(total) if total is not None else None
+                except Exception:
+                    item["competition_listings"] = None
+
+        await asyncio.gather(*[_competition(it) for it in candidates])
+
+        # --- Sold last 30 days: real Insights first, else third-party estimate ---
+        sold_map: Dict[str, int] = {}
+        try:
+            from backend.services.ebay_marketplace import EbayMarketplaceService
+
+            insights = await EbayMarketplaceService().search_marketplace_insights(
+                query=query or None,
+                category_id=(category_id or "").split(",")[0] or None,
+                seller_username=seller_username or None,
+                days_window=30,
+                limit=200,
+                user_id=user_id,
+            )
+            for rec in insights.get("items") or []:
+                key = legacy_item_key(rec.get("itemId") or rec.get("item_id") or "")
+                qty = rec.get("totalSoldQuantity")
+                if key and qty is not None:
+                    try:
+                        sold_map[key] = int(qty)
+                    except (TypeError, ValueError):
+                        continue
+            if sold_map:
+                outcome = {"source": "ebay_insights", "is_estimate": "false"}
+        except Exception:
+            sold_map = {}
+
+        if not sold_map:
+            try:
+                from backend.services.apify_sold import search_third_party_sold_items
+                from backend.services.ebay_marketplace import is_within_days
+
+                tp = await search_third_party_sold_items(
+                    query=query or None,
+                    category_id=category_id or None,
+                    seller_username=seller_username or None,
+                    max_results=200,
+                )
+                if tp and tp.get("items"):
+                    for row in tp["items"]:
+                        sold_at = row.get("sold_at")
+                        if not sold_at or not is_within_days(sold_at, 30):
+                            continue
+                        key = legacy_item_key(row.get("legacy_item_id") or row.get("link") or "")
+                        if not key:
+                            continue
+                        try:
+                            qty = int(row.get("quantity_sold") or 1)
+                        except (TypeError, ValueError):
+                            qty = 1
+                        sold_map[key] = sold_map.get(key, 0) + qty
+                    if sold_map:
+                        outcome = {"source": str(tp.get("provider") or "third_party"), "is_estimate": "true"}
+            except Exception:
+                sold_map = sold_map or {}
+
+        is_est = outcome["is_estimate"] == "true"
+        for it in candidates:
+            key = legacy_item_key(it.get("ebay_item_id"))
+            if key and key in sold_map:
+                it["sold_30d"] = int(sold_map[key])
+                it["sold_30d_source"] = outcome["source"]
+                it["sold_30d_is_estimate"] = is_est
+            it["is_winning"] = bool(it.get("sold_30d") is not None and int(it["sold_30d"]) >= 15)
+        return outcome
+
     async def search(
         self,
         query: Optional[str] = None,
@@ -282,40 +468,90 @@ class ProductHunterService:
             "price_desc": "-price",
             "newly_listed": "newlyListed",
         }
-        params: Dict[str, Any] = {
-            "limit": min(max(1, int(limit)), 200),
-            "offset": max(0, int(offset)),
-            "filter": ",".join(filters),
-        }
-        if clean_q:
-            params["q"] = clean_q
-        if clean_cat:
-            params["category_ids"] = clean_cat
         sort_param = sort_map.get(sort_by or "best_match")
+        wanted_count = min(max(1, int(limit)), 200)
+        start_offset = max(0, int(offset))
+        wanted_categories = [c.strip() for c in clean_cat.split(",") if c.strip()]
+
+        base_params: Dict[str, Any] = {"filter": ",".join(filters)}
+        if clean_q:
+            base_params["q"] = clean_q
+        if clean_cat:
+            base_params["category_ids"] = clean_cat
         if sort_param:
-            params["sort"] = sort_param
+            base_params["sort"] = sort_param
 
         url = EBAY_ENDPOINTS[self.auth.env]["browse_search"]
-        payload = await self._get_json(
-            url,
-            params,
-            cfg["marketplace_id"],
-            cfg["language"],
-            cache_prefix=f"ph_search:{cfg['marketplace_id']}",
-            ttl_seconds=SEARCH_CACHE_TTL_SECONDS,
-            user_id=user_id,
-            api_name="Product Hunter Browse Search",
-        )
-        items = [
-            normalize_hunter_summary(it)
-            for it in (payload.get("itemSummaries") or [])
-            if isinstance(it, dict) and it.get("itemId")
-        ]
+        page_size = 100  # offset must stay a multiple of limit (eBay errorId 12515)
+        items: List[Dict[str, Any]] = []
+        seen_ids: set = set()
+        total_found: Optional[int] = None
+        raw_fetched = 0
+        raw_cap = max(wanted_count * 4, wanted_count)
+        current_offset = start_offset
+        while len(items) < wanted_count and raw_fetched < raw_cap:
+            params = dict(base_params)
+            params["limit"] = page_size
+            params["offset"] = current_offset
+            payload = await self._get_json(
+                url,
+                params,
+                cfg["marketplace_id"],
+                cfg["language"],
+                cache_prefix=f"ph_search:{cfg['marketplace_id']}",
+                ttl_seconds=SEARCH_CACHE_TTL_SECONDS,
+                user_id=user_id,
+                api_name="Product Hunter Browse Search",
+            )
+            if total_found is None:
+                try:
+                    total_found = int(payload.get("total") or 0)
+                except (TypeError, ValueError):
+                    total_found = 0
+            page_raw = [it for it in (payload.get("itemSummaries") or []) if isinstance(it, dict) and it.get("itemId")]
+            if not page_raw:
+                break
+            raw_fetched += len(page_raw)
+            for raw_item in page_raw:
+                normalized = normalize_hunter_summary(raw_item)
+                if normalized["ebay_item_id"] in seen_ids:
+                    continue
+                # Strict category match: drop anything whose own Browse categories
+                # do not include the requested category ID.
+                if wanted_categories and not belongs_to_category(normalized, wanted_categories):
+                    continue
+                seen_ids.add(normalized["ebay_item_id"])
+                items.append(normalized)
+            current_offset += page_size
+            if total_found and (current_offset - start_offset) >= total_found:
+                break
+
         await self._enrich_sold_qty(items, cfg["marketplace_id"], cfg["language"], user_id)
+        enrich_outcome = await self._enrich_winning_metrics(
+            items,
+            query=clean_q or None,
+            category_id=clean_cat or None,
+            seller_username=clean_seller or None,
+            marketplace_id=cfg["marketplace_id"],
+            language=cfg["language"],
+            user_id=user_id,
+        )
+        for it in items:
+            it["hunter_score"] = compute_hunter_score(it)
+        # Best products first: verified/estimated winners (>=15 sold/30d), then Hunter Score.
+        items.sort(
+            key=lambda it: (
+                1 if it.get("is_winning") else 0,
+                float(it.get("hunter_score") or 0),
+            ),
+            reverse=True,
+        )
         return {
-            "items": items,
-            "total": int(payload.get("total") or len(items)),
+            "items": items[:wanted_count],
+            "total": int(total_found if total_found is not None else len(items)),
             "marketplace": code,
             "marketplace_id": cfg["marketplace_id"],
             "currency": cfg["currency"],
+            "sold_30d_source": enrich_outcome.get("source", "unavailable"),
+            "sold_30d_is_estimate": enrich_outcome.get("is_estimate") == "true",
         }

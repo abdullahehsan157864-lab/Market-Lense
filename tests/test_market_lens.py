@@ -792,6 +792,8 @@ class TestMarketLensSuite(unittest.TestCase):
 
 
     def test_22_product_hunter_mocked_search_watchlist_and_draft(self) -> None:
+        from unittest.mock import patch
+
         from backend.routers.product_hunter import get_hunter_service
         from backend.services.product_hunter import (
             ProductHunterService,
@@ -821,7 +823,8 @@ class TestMarketLensSuite(unittest.TestCase):
             async def _get_json(self, url, params, marketplace_id, language, cache_prefix, ttl_seconds, user_id=None, api_name=""):
                 self.last_marketplace_id = marketplace_id
                 if "item_summary" in url:
-                    self.last_params = params
+                    if params.get("limit") != 1:  # don't overwrite search params with competition probes
+                        self.last_params = params
                     return {"total": 2, "itemSummaries": [
                         {"itemId": "111", "title": "Alpha", "itemWebUrl": "https://www.ebay.com/itm/111",
                          "price": {"value": "10.00", "currency": "GBP"},
@@ -834,10 +837,15 @@ class TestMarketLensSuite(unittest.TestCase):
                 return {"estimatedAvailabilities": [{"estimatedSoldQuantity": 42}]} if url.endswith("/111") else {}
 
         fake = _FakeHunterService()
-        searched = asyncio.run(fake.search(
-            query="air fryer", seller_username="rival_seller", marketplace="UK",
-            min_price=5, max_price=50, condition="NEW", user_id="unit-test",
-        ))
+
+        async def _no_third_party(**_kwargs):
+            return None
+
+        with patch("backend.services.apify_sold.search_third_party_sold_items", new=_no_third_party):
+            searched = asyncio.run(fake.search(
+                query="air fryer", seller_username="rival_seller", marketplace="UK",
+                min_price=5, max_price=50, condition="NEW", user_id="unit-test",
+            ))
         self.assertEqual(fake.last_marketplace_id, "EBAY_GB")
         self.assertEqual(fake.last_params["q"], "air fryer")
         self.assertIn("sellers:{rival_seller}", fake.last_params["filter"])
@@ -846,6 +854,11 @@ class TestMarketLensSuite(unittest.TestCase):
         by_id = {i["ebay_item_id"]: i for i in searched["items"]}
         self.assertEqual(by_id["111"]["sold_qty"], 42)
         self.assertIsNone(by_id["222"]["sold_qty"])  # n/a, never fabricated 0
+        # Winning metrics: no 30d source configured in tests -> unavailable (never faked), score still computed
+        self.assertIsNone(by_id["111"]["sold_30d"])
+        self.assertEqual(by_id["111"]["sold_30d_source"], "unavailable")
+        self.assertIsNotNone(by_id["111"]["hunter_score"])
+        self.assertEqual(by_id["111"]["competition_listings"], 2)
         with self.assertRaises(ValueError):
             asyncio.run(fake.search(user_id="unit-test"))
 
@@ -999,6 +1012,73 @@ class TestMarketLensSuite(unittest.TestCase):
         self.assertEqual(data["min_responsiveness_score"], 35)
         self.assertGreater(data["suppliers"][0]["responsiveness"]["score"], data["suppliers"][1]["responsiveness"]["score"])
         self.assertTrue(data["suppliers"][0]["responsiveness"]["signals"]["public_catalog_link"])
+
+
+    def test_24_product_hunter_paging_category_filter_and_score(self) -> None:
+        from backend.services.product_hunter import (
+            ProductHunterService,
+            belongs_to_category,
+            compute_hunter_score,
+        )
+
+        # Score units: real 30d demand + low competition ranks high; lifetime-only proxy ranks lower
+        self.assertEqual(
+            compute_hunter_score({"sold_30d": 60, "competition_listings": 10, "sold_qty": 90}),
+            89.5,
+        )
+        self.assertEqual(
+            compute_hunter_score({"sold_30d": None, "competition_listings": None, "sold_qty": 100}),
+            29.0,
+        )
+        self.assertTrue(belongs_to_category({"categories": ["58058"]}, ["58058"]))
+        self.assertFalse(belongs_to_category({"categories": ["999"]}, ["58058"]))
+        self.assertFalse(belongs_to_category({"categories": []}, ["58058"]))  # strict: unknown category excluded
+
+        def _summary(item_id: str, cat: str):
+            row = {
+                "itemId": item_id,
+                "title": f"Product {item_id}",
+                "itemWebUrl": f"https://www.ebay.com/itm/{item_id}",
+                "price": {"value": "10.00", "currency": "USD"},
+                "seller": {"username": "s"},
+                "condition": "NEW",
+            }
+            if cat:
+                row["categories"] = [{"categoryId": cat, "categoryName": "Electronics"}]
+            return row
+
+        class _PagingFake(ProductHunterService):
+            def __init__(self):
+                super().__init__()
+                self.offsets = []
+
+            async def _get_json(self, url, params, marketplace_id, language, cache_prefix, ttl_seconds, user_id=None, api_name=""):
+                if params.get("limit") == 1:  # competition probes
+                    return {"total": 7, "itemSummaries": []}
+                self.offsets.append(int(params.get("offset") or 0))
+                if int(params.get("offset") or 0) == 0:
+                    return {"total": 250, "itemSummaries": [
+                        _summary("111111111111", "58058"),   # Electronics -> keep
+                        _summary("222222222222", "99999"),   # unrelated category -> drop
+                        _summary("333333333333", ""),        # no category info -> drop (strict)
+                    ]}
+                return {"total": 250, "itemSummaries": [
+                    _summary("444444444444", "58058"),
+                    _summary("555555555555", "58058"),
+                ]}
+
+            async def get_sold_qty(self, ebay_item_id, marketplace_id, language, user_id=None):
+                return 100
+
+            async def _enrich_winning_metrics(self, items, query, category_id, seller_username, marketplace_id, language, user_id):
+                return {"source": "unavailable", "is_estimate": "false"}
+
+        fake = _PagingFake()
+        result = asyncio.run(fake.search(category_id="58058", marketplace="US", limit=3, user_id="paging-test"))
+        ids = [i["ebay_item_id"] for i in result["items"]]
+        self.assertEqual(ids, ["111111111111", "444444444444", "555555555555"])  # full count via paging, category-strict
+        self.assertEqual(fake.offsets, [0, 100])  # kept paging past the short first page
+        self.assertTrue(all(i["hunter_score"] is not None for i in result["items"]))
 
 
 if __name__ == "__main__":
