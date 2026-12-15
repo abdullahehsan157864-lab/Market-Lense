@@ -1081,5 +1081,129 @@ class TestMarketLensSuite(unittest.TestCase):
         self.assertTrue(all(i["hunter_score"] is not None for i in result["items"]))
 
 
+    def test_25_product_research_accuracy_per_product_competition_and_revenue(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        from unittest.mock import patch
+
+        from backend.config import reload_ebay_env
+
+        headers = self._register_and_get_headers("research_acc@marketlens.test", "Research Accuracy Tester")
+        now_dt = datetime.now(timezone.utc)
+
+        def _item(eid: str, title: str, price: float, seller: str):
+            return {
+                "ebay_item_id": eid,
+                "legacy_item_id": eid.split("|")[1],
+                "marketplace_id": "EBAY_US",
+                "category_id": "58058",
+                "category_name": "Consumer Electronics",
+                "title": title,
+                "item_web_url": f"https://www.ebay.com/itm/{eid.split('|')[1]}",
+                "image_url": "https://img.example/x.jpg",
+                "price_usd": price,
+                "shipping_cost_usd": 0.0,
+                "currency": "USD",
+                "condition": "NEW",
+                "buying_options": "FIXED_PRICE",
+                "seller_username": seller,
+                "seller_feedback_score": 500,
+                "seller_feedback_percent": 99.5,
+                "verified_sales_30d": None,
+                "sales_data_status": "unavailable",
+                "sales_data_source": "Unavailable",
+                "total_listing_sold_qty": None,
+                "data_provenance": {},
+            }
+
+        async def _fake_browse(self_svc, **kwargs):
+            if kwargs.get("limit") == 1:  # per-product competition probe (title-scoped)
+                total = 12 if "Garlic Press" in (kwargs.get("query") or "") else 800
+                return {"items": [], "total_marketplace_matches": total, "source": "eBay Browse API v1"}
+            return {
+                "items": [
+                    _item("v1|777000111222|0", "Stainless Garlic Press Rocker", 20.0, "kitchen_store"),
+                    _item("v1|888000333444|0", "Electric Garlic Chopper Machine", 35.0, "gadget_store"),
+                ],
+                "total_marketplace_matches": 9999,
+                "source": "eBay Browse API v1",
+            }
+
+        async def _fake_get_item(self_svc, item_id, user_id=None):
+            qty = 95 if "777000111222" in item_id else 40
+            return {"ebay_item_id": item_id, "total_listing_sold_qty": qty}
+
+        class _FakeApifyOff:
+            is_configured = False
+
+        class _FakeApifyOn:
+            is_configured = True
+
+        class _FakeRapidOff:
+            is_configured = False
+
+        reload_ebay_env("production", "dummy-id", "dummy-secret", enable_marketplace_insights=False)
+        try:
+            # Part 1: per-product competition (12 vs 800), NOT the shared 9999 search total
+            with (
+                patch("backend.services.ebay_marketplace.EbayMarketplaceService.search_browse", new=_fake_browse),
+                patch("backend.services.ebay_marketplace.EbayMarketplaceService.get_item_detail", new=_fake_get_item),
+                patch("backend.routers.research.ApifySoldService", _FakeApifyOff),
+                patch("backend.routers.research.RapidApiSoldService", _FakeRapidOff),
+            ):
+                r1 = self.client.post(
+                    "/api/research/search", headers=headers,
+                    json={"query": "garlic press", "category_id": "58058", "limit": 25},
+                )
+            self.assertEqual(r1.status_code, 200, r1.text)
+            prods = {p["ebay_item_id"]: p for p in r1.json()["products"]}
+            p1 = prods["v1|777000111222|0"]
+            p2 = prods["v1|888000333444|0"]
+            self.assertEqual(p1["active_listings_count"], 12)
+            self.assertEqual(p1["competition_level"], "Low")
+            self.assertEqual(p2["active_listings_count"], 800)
+            self.assertEqual(p2["competition_level"], "Very High")
+            self.assertGreater(p1["opportunity_score"], p2["opportunity_score"])
+            self.assertEqual(p1["seller_username"], "kitchen_store")
+            self.assertEqual(p1["total_listing_sold_qty"], 95)
+            self.assertEqual(p1["total_sales_value_usd"], 1900.0)  # lifetime 95 x $20 (no verified 30d in part 1)
+            self.assertEqual(r1.json()["summary"]["total_active_listings"], 9999)  # search total preserved at summary level
+
+            # Part 2: third-party 30d sales (3d + 25d) -> verified=5 and revenue recomputed to 5 x $20
+            async def _fake_tp(**_kwargs):
+                return {
+                    "items": [
+                        {"legacy_item_id": "777000111222", "title": "Stainless Garlic Press Rocker",
+                         "sale_price": 20.0, "quantity_sold": 2,
+                         "sold_at": (now_dt - timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                         "seller_username": "kitchen_store", "link": "https://www.ebay.com/itm/777000111222"},
+                        {"legacy_item_id": "777000111222", "title": "Stainless Garlic Press Rocker",
+                         "sale_price": 20.0, "quantity_sold": 3,
+                         "sold_at": (now_dt - timedelta(days=25)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                         "seller_username": "kitchen_store", "link": "https://www.ebay.com/itm/777000111222"},
+                    ],
+                    "provider": "apify",
+                    "source": "Apify Sold History (test)",
+                }
+
+            with (
+                patch("backend.services.ebay_marketplace.EbayMarketplaceService.search_browse", new=_fake_browse),
+                patch("backend.services.ebay_marketplace.EbayMarketplaceService.get_item_detail", new=_fake_get_item),
+                patch("backend.routers.research.ApifySoldService", _FakeApifyOn),
+                patch("backend.routers.research.RapidApiSoldService", _FakeRapidOff),
+                patch("backend.routers.research.search_third_party_sold_items", new=_fake_tp),
+            ):
+                r2 = self.client.post(
+                    "/api/research/search", headers=headers,
+                    json={"query": "garlic press", "category_id": "58058", "limit": 25},
+                )
+            self.assertEqual(r2.status_code, 200, r2.text)
+            q1 = {p["ebay_item_id"]: p for p in r2.json()["products"]}["v1|777000111222|0"]
+            self.assertEqual(q1["verified_sales_30d"], 5)
+            self.assertEqual(q1["total_sales_value_usd"], 100.0)
+            self.assertEqual(q1["estimated_monthly_revenue"], 100.0)
+        finally:
+            reload_ebay_env("production", "", "", enable_marketplace_insights=False)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

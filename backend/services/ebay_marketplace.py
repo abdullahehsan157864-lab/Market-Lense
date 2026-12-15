@@ -548,12 +548,12 @@ class EbayMarketplaceService:
 
                 await asyncio.gather(*[_fetch_chunk(ch) for ch in chunks[1:]])
 
-            # Concurrent single getItem fallback for any items missing sold_qty (up to 60 items cleanly)
+            # Concurrent single getItem fallback for any items missing sold_qty
             missing_sold = [
                 it for it in targets
                 if str(it["ebay_item_id"]) not in by_id
                 or by_id[str(it["ebay_item_id"])].get("total_listing_sold_qty") is None
-            ][:60]
+            ]
             if missing_sold:
                 sem = asyncio.Semaphore(10)
 
@@ -583,7 +583,7 @@ class EbayMarketplaceService:
                     except Exception:
                         pass
 
-            await asyncio.gather(*[_enrich_single(it) for it in targets[:40]])
+            await asyncio.gather(*[_enrich_single(it) for it in targets])
 
         return any(it.get("total_listing_sold_qty") is not None for it in targets)
 

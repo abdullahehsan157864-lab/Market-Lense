@@ -337,10 +337,12 @@ const crCat = $("cr-category");
         const w = p.sales_by_window;
         const winLine = `<div class="meta-text">7d:${w["7"] ?? 0} • 15d:${w["15"] ?? 0} • 60d:${w["60"] ?? 0} • 90d:${w["90"] ?? 0}</div>`;
         const totalLine = p.total_listing_sold_qty != null ? `<div class="meta-text">eBay Total: ${p.total_listing_sold_qty}</div>` : "";
-        salesCell = `<span class="badge ok">${w["30"] ?? 0} sold (30d)</span>${winLine}${totalLine}`;
+        const revLine = p.total_sales_value_usd != null ? `<div class="meta-text">$${Number(p.total_sales_value_usd).toLocaleString()} value (30d)</div>` : "";
+        salesCell = `<span class="badge ok">${w["30"] ?? 0} sold (30d)</span>${winLine}${totalLine}${revLine}`;
       } else if (p.verified_sales_30d != null) {
         const lifeLine = p.total_listing_sold_qty != null ? `<div class="meta-text">${p.total_listing_sold_qty} total sold</div>` : "";
-        salesCell = `<span class="badge ok">${p.verified_sales_30d} sold (30d)</span>${lifeLine}`;
+        const revLine = p.total_sales_value_usd != null ? `<div class="meta-text">$${Number(p.total_sales_value_usd).toLocaleString()} value (30d)</div>` : "";
+        salesCell = `<span class="badge ok">${p.verified_sales_30d} sold (30d)</span>${lifeLine}${revLine}`;
       } else if (p.total_listing_sold_qty != null) {
         const subLine = p.tracked_delta_qty > 0
           ? `<div class="meta-text">+${p.tracked_delta_qty} new (${p.tracked_delta_days || 0}d)</div>`
@@ -363,7 +365,7 @@ const crCat = $("cr-category");
         <td>${p.active_listings_count ?? "-"}</td>
         <td><span class="badge ${p.competition_level === "Low" ? "ok" : p.competition_level === "Medium" ? "info" : "warn"}">${esc(p.competition_level || "-")}</span></td>
         <td><strong>${p.opportunity_score ?? "-"}</strong></td>
-        <td>${esc(p.seller_username || "N/A")} ${p.seller_feedback_percent ? `(${p.seller_feedback_percent}%)` : ""}</td>
+        <td>${esc(p.seller_username || "N/A")} ${p.seller_feedback_percent != null ? `(${p.seller_feedback_percent}%)` : ""}</td>
         <td>
           <div class="btn-row">
             <button class="btn btn-secondary btn-sm" data-detail-pr="${idx}">Details</button>

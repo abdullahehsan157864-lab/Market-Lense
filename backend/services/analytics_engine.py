@@ -4,6 +4,7 @@ Strictly enforces data integrity:
 - Distinguishes Live Verified, Historical Verified, Calculated Estimate, and Unavailable metrics.
 - NEVER invents or fabricates 30-day sold counts.
 """
+import re
 import statistics
 from typing import Any, Dict, List, Optional
 
@@ -158,7 +159,12 @@ def enrich_product_list(
         if price > 0:
             prices.append(price)
 
+        # Verified map may be keyed by raw Insights itemId or legacy numeric id; try both.
         v_sales = verified_sales_map.get(eid, item_copy.get("verified_sales_30d"))
+        if v_sales is None and verified_sales_map:
+            legacy_key = re.sub(r"\D", "", str(eid).split("|")[-1])
+            if legacy_key:
+                v_sales = verified_sales_map.get(legacy_key)
         if v_sales is not None:
             item_copy["verified_sales_30d"] = int(v_sales)
             item_copy["sales_data_status"] = "verified"
