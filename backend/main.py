@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.config import APP_ENV, APP_NAME, APP_VERSION, BASE_DIR, CORS_ORIGINS
 from backend.database import init_db, utc_now_iso
-from backend.routers import account, auth, competitor, ebay_notifications, profit, research, suppliers, title_builder, winning_products
+from backend.routers import account, auth, competitor, ebay_notifications, product_hunter, profit, research, suppliers, title_builder
 
 app = FastAPI(
     title=APP_NAME,
@@ -39,8 +39,8 @@ app.include_router(auth.router)
 app.include_router(research.router)
 app.include_router(title_builder.router)
 app.include_router(profit.router)
-app.include_router(winning_products.router)
 app.include_router(competitor.router)
+app.include_router(product_hunter.router)
 app.include_router(account.router)
 app.include_router(suppliers.router)
 app.include_router(ebay_notifications.router)

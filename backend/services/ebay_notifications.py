@@ -352,32 +352,6 @@ def process_account_deletion(payload: Dict[str, Any]) -> Dict[str, Any]:
                     except Exception:
                         continue
 
-            # 4. Scrub winning_discovery_runs cached result snapshots
-            for ident in identifiers_lower:
-                like_pat = f"%{ident}%"
-                run_rows = rows_to_dicts(
-                    conn.execute(
-                        "SELECT id, results_json FROM winning_discovery_runs WHERE LOWER(results_json) LIKE ?",
-                        (like_pat,),
-                    ).fetchall()
-                )
-                for row in run_rows:
-                    try:
-                        items = json.loads(row["results_json"])
-                        if isinstance(items, list):
-                            changed = False
-                            for it in items:
-                                if isinstance(it, dict) and _scrub_product_dict(it, identifiers_lower):
-                                    changed = True
-                                    records_scrubbed += 1
-                            if changed:
-                                conn.execute(
-                                    "UPDATE winning_discovery_runs SET results_json = ? WHERE id = ?",
-                                    (json.dumps(items), row["id"]),
-                                )
-                    except Exception:
-                        continue
-
             # 5. Purge matching raw API cache entries
             for ident in identifiers_lower:
                 cur = conn.execute(

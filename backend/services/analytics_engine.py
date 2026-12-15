@@ -178,10 +178,15 @@ def enrich_product_list(
             total_listing_sold_qty=item_copy.get("total_listing_sold_qty"),
         )
 
-        # Estimated monthly revenue ONLY when verified 30d sales exist — NEVER fabricated!
+        # Total sales value: verified 30d sales x price when verified; else observed lifetime sold qty x price from eBay getItem.
         est_rev: Optional[float] = None
+        revenue_provenance = "Unavailable (No verified 30-day sales and no live sold quantity)"
         if item_copy.get("verified_sales_30d") is not None and price > 0:
-            est_rev = round(price * item_copy["verified_sales_30d"], 2)
+            est_rev = round(price * int(item_copy["verified_sales_30d"]), 2)
+            revenue_provenance = "Calculated from verified 30-day sales count x current price (verified period)"
+        elif item_copy.get("total_listing_sold_qty") is not None and price > 0:
+            est_rev = round(price * int(item_copy["total_listing_sold_qty"]), 2)
+            revenue_provenance = "Calculated from live eBay listing sold quantity (getItem) x current price (lifetime observed, not 30-day)"
 
         # Reference net proceeds after eBay fees (supplier cost = 0 until user enters supplier cost in Profit Calculator)
         profit_preview = calculate_ebay_profit(
@@ -198,11 +203,9 @@ def enrich_product_list(
         item_copy["opportunity_score"] = opp["score"]
         item_copy["opportunity_details"] = opp
         item_copy["estimated_monthly_revenue"] = est_rev
-        item_copy["estimated_monthly_revenue_provenance"] = (
-            "Calculated Estimate (Verified Price × Verified 30d Sales)"
-            if est_rev is not None
-            else "Unavailable (Requires verified 30-day sales)"
-        )
+        item_copy["estimated_monthly_revenue_provenance"] = revenue_provenance
+        item_copy["total_sales_value_usd"] = est_rev
+        item_copy["total_sales_value_provenance"] = revenue_provenance
         item_copy["estimated_unit_profit"] = profit_preview["estimated_net_profit"]
         item_copy["estimated_unit_profit_provenance"] = (
             "Calculated Estimate (assumes 45% supplier cost benchmark & 13.6% eBay FVF; refine in Profit Calculator)"

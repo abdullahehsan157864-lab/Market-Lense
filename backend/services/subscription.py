@@ -33,14 +33,6 @@ def get_user_daily_usage(user_id: str) -> Dict[str, Any]:
             (user_id, f"{today_prefix}%"),
         ).fetchone()["cnt"]
 
-        winning_today = conn.execute(
-            """
-            SELECT COUNT(*) AS cnt FROM winning_discovery_runs
-            WHERE user_id = ? AND created_at LIKE ?
-            """,
-            (user_id, f"{today_prefix}%"),
-        ).fetchone()["cnt"]
-
         saved_total = conn.execute(
             "SELECT COUNT(*) AS cnt FROM saved_products WHERE user_id = ?",
             (user_id,),
@@ -58,7 +50,6 @@ def get_user_daily_usage(user_id: str) -> Dict[str, Any]:
         "date_utc": today_prefix,
         "product_searches_today": searches_today,
         "title_analyses_today": titles_today,
-        "winning_runs_today": winning_today,
         "saved_products_total": saved_total,
         "api_calls_today": api_calls_today,
     }
@@ -73,11 +64,7 @@ def enforce_quota(user: Dict[str, Any], action: str) -> None:
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=f"Daily product search limit ({plan['daily_product_searches']}) reached for your {plan['name']} plan.",
         )
-    if action == "winning_run" and usage["winning_runs_today"] >= plan["daily_winning_runs"]:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Daily 100 Winning Products run limit ({plan['daily_winning_runs']}) reached for your {plan['name']} plan.",
-        )
+
     if action == "title_analysis" and usage["title_analyses_today"] >= plan["daily_title_analyses"]:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,

@@ -50,15 +50,12 @@ RAPIDAPI_EBAY_HOST = os.getenv("RAPIDAPI_EBAY_HOST", "ebay-average-selling-price
 RAPIDAPI_EBAY_PROVIDER = os.getenv("RAPIDAPI_EBAY_PROVIDER", "auto").strip().lower()
 RAPIDAPI_EBAY_COOKIE = os.getenv("RAPIDAPI_EBAY_COOKIE", "").strip()
 RAPIDAPI_MONTHLY_LIMIT = int(os.getenv("RAPIDAPI_MONTHLY_LIMIT", "18"))
-RAPIDAPI_ALLOW_WINNING_RUNS = os.getenv("RAPIDAPI_ALLOW_WINNING_RUNS", "false").strip().lower() == "true"
 
 # Optional Apify eBay Sold History Integration ($5/mo Free Credit, No Card Required)
 APIFY_TOKEN = os.getenv("APIFY_TOKEN", "").strip()
 APIFY_EBAY_ACTOR_ID = os.getenv("APIFY_EBAY_ACTOR_ID", "caffein.dev~ebay-sold-listings").strip()
 
 SALES_WINDOWS = (7, 15, 30, 60, 90)
-DEFAULT_MIN_VERIFIED_SALES_30D = 15
-DEFAULT_WINNING_TARGET_COUNT = 100
 DEFAULT_RESEARCH_CATEGORY_SCOPE = "Home & Kitchen"
 
 
@@ -94,9 +91,6 @@ def get_rapidapi_config() -> Dict[str, Any]:
         "provider": os.getenv("RAPIDAPI_EBAY_PROVIDER", RAPIDAPI_EBAY_PROVIDER).strip().lower() or "auto",
         "cookie": os.getenv("RAPIDAPI_EBAY_COOKIE", RAPIDAPI_EBAY_COOKIE).strip(),
         "monthly_limit": max(0, limit_val),
-        "allow_winning_runs": (
-            os.getenv("RAPIDAPI_ALLOW_WINNING_RUNS", str(RAPIDAPI_ALLOW_WINNING_RUNS)).strip().lower() == "true"
-        ),
     }
 
 
@@ -106,23 +100,20 @@ def reload_rapidapi_env(
     provider: str = "auto",
     cookie: str = "",
     monthly_limit: int = 18,
-    allow_winning_runs: bool = False,
 ) -> None:
     """Update RapidAPI globals & os.environ for tests or runtime config."""
     global RAPIDAPI_KEY, RAPIDAPI_EBAY_HOST, RAPIDAPI_EBAY_PROVIDER, RAPIDAPI_EBAY_COOKIE
-    global RAPIDAPI_MONTHLY_LIMIT, RAPIDAPI_ALLOW_WINNING_RUNS
     RAPIDAPI_KEY = api_key.strip()
     RAPIDAPI_EBAY_HOST = (host or "ebay-average-selling-price.p.rapidapi.com").strip()
     RAPIDAPI_EBAY_PROVIDER = (provider or "auto").strip().lower()
     RAPIDAPI_EBAY_COOKIE = cookie.strip()
     RAPIDAPI_MONTHLY_LIMIT = max(0, int(monthly_limit))
-    RAPIDAPI_ALLOW_WINNING_RUNS = bool(allow_winning_runs)
+
     os.environ["RAPIDAPI_KEY"] = RAPIDAPI_KEY
     os.environ["RAPIDAPI_EBAY_HOST"] = RAPIDAPI_EBAY_HOST
     os.environ["RAPIDAPI_EBAY_PROVIDER"] = RAPIDAPI_EBAY_PROVIDER
     os.environ["RAPIDAPI_EBAY_COOKIE"] = RAPIDAPI_EBAY_COOKIE
     os.environ["RAPIDAPI_MONTHLY_LIMIT"] = str(RAPIDAPI_MONTHLY_LIMIT)
-    os.environ["RAPIDAPI_ALLOW_WINNING_RUNS"] = "true" if RAPIDAPI_ALLOW_WINNING_RUNS else "false"
 
 
 def get_ebay_runtime_config() -> Dict[str, Any]:
@@ -279,16 +270,14 @@ SUBSCRIPTION_PLANS: Dict[str, Dict[str, Any]] = {
         "name": "Free Trial",
         "price_monthly_usd": 0.0,
         "daily_product_searches": 15,
-        "daily_winning_runs": 2,
         "daily_title_analyses": 20,
         "max_saved_products": 50,
         "export_enabled": True,
         "features": [
             "eBay USA Home & Kitchen Product Research",
             "Up to 15 product searches/day",
-            "2 automated 100 Winning Products runs/day",
             "Title Builder & Real-Time Profit Calculator",
-            "CSV & Excel export",
+            "CSV & Excel export"
         ],
     },
     "starter": {
@@ -296,16 +285,14 @@ SUBSCRIPTION_PLANS: Dict[str, Dict[str, Any]] = {
         "name": "Starter",
         "price_monthly_usd": 29.0,
         "daily_product_searches": 100,
-        "daily_winning_runs": 10,
         "daily_title_analyses": 150,
         "max_saved_products": 500,
         "export_enabled": True,
         "features": [
             "Up to 100 product searches/day",
-            "10 automated 100 Winning Products runs/day",
             "Unlimited Profit Calculator & fee presets",
             "500 saved products & full research history",
-            "Priority CSV & Excel exports",
+            "Priority CSV & Excel exports"
         ],
     },
     "professional": {
@@ -313,16 +300,14 @@ SUBSCRIPTION_PLANS: Dict[str, Dict[str, Any]] = {
         "name": "Professional",
         "price_monthly_usd": 69.0,
         "daily_product_searches": 500,
-        "daily_winning_runs": 50,
         "daily_title_analyses": 1000,
         "max_saved_products": 5000,
         "export_enabled": True,
         "features": [
             "Up to 500 product searches/day",
-            "50 automated 100 Winning Products runs/day",
             "Advanced competition & opportunity analytics",
             "5,000 saved products & history retention",
-            "API usage telemetry & priority support",
+            "API usage telemetry & priority support"
         ],
     },
     "business": {
@@ -330,16 +315,14 @@ SUBSCRIPTION_PLANS: Dict[str, Dict[str, Any]] = {
         "name": "Business",
         "price_monthly_usd": 149.0,
         "daily_product_searches": 2500,
-        "daily_winning_runs": 250,
         "daily_title_analyses": 5000,
         "max_saved_products": 50000,
         "export_enabled": True,
         "features": [
             "Up to 2,500 product searches/day",
-            "250 automated 100 Winning Products runs/day",
             "Commercial high-volume research capacity",
             "50,000 saved products & team-ready architecture",
-            "Dedicated database backup & export tools",
+            "Dedicated database backup & export tools"
         ],
     },
 }

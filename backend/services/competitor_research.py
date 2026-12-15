@@ -241,7 +241,6 @@ async def analyze_competitor_store(
             category_id=effective_cat,
             seller_username=clean_seller,
             max_results=100,
-            for_winning_run=False,
         )
         sold_records = (fb_res or {}).get("items") or []
         if (fb_res or {}).get("error"):
@@ -260,8 +259,7 @@ async def analyze_competitor_store(
                     category_id=effective_cat,
                     seller_username=clean_seller,
                     max_results=60,
-                    for_winning_run=False,
-                    item_urls=top_urls,
+                            item_urls=top_urls,
                 )
                 sold_records = (fb_res or {}).get("items") or []
                 if (fb_res or {}).get("error"):
@@ -287,8 +285,7 @@ async def analyze_competitor_store(
                         category_id=effective_cat,
                         seller_username=clean_seller,
                         max_results=60,
-                        for_winning_run=False,
-                        item_urls=top_urls,
+                                    item_urls=top_urls,
                     )
                     if (fb_res2 or {}).get("items"):
                         agg = aggregate_sold_records_to_windows(

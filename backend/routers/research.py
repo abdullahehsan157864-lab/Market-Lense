@@ -1,6 +1,6 @@
 """
 Market Lens — Product Research, History, Saved Products & Export Router
-Strictly scoped to eBay USA -> Home & Kitchen.
+Supports eBay USA category-scoped research with real API data only (no fabricated sales).
 """
 import asyncio
 import json
@@ -175,7 +175,6 @@ async def search_products(
             query=req.query.strip(),
             category_id=None if cat_id_clean.lower() in ("", "all") else cat_id_clean,
             max_results=200,
-            for_winning_run=False,
         )
         if (fb_res or {}).get("error"):
             historical_sold_error = (fb_res or {})["error"]
@@ -258,17 +257,19 @@ async def search_products(
                 ),
             )
 
+        scope_label = resolve_category_label(req.category_id, None) if req.category_id else "All eBay USA Categories"
         conn.execute(
             """
             INSERT INTO research_sessions
                 (id, user_id, module, query_text, marketplace_id, category_scope,
                  result_count, data_source, status, summary_json, results_json, created_at)
-            VALUES (?, ?, 'product_research', ?, 'EBAY_US', 'Home & Kitchen', ?, ?, 'completed', ?, ?, ?)
+            VALUES (?, ?, 'product_research', ?, 'EBAY_US', ?, ?, ?, 'completed', ?, ?, ?)
             """,
             (
                 session_id,
                 current_user["id"],
                 req.query.strip(),
+                scope_label,
                 len(enriched["products"]),
                 data_source,
                 json.dumps(enriched["summary"]),
@@ -281,7 +282,7 @@ async def search_products(
         "session_id": session_id,
         "query": req.query.strip(),
         "marketplace": "EBAY_US",
-        "category_scope": "Home & Kitchen",
+        "category_scope": scope_label,
         "data_source": data_source,
         "fetched_at": now,
         "excluded_non_home_kitchen": browse_res["excluded_non_home_kitchen"],

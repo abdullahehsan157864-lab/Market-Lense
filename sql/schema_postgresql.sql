@@ -79,43 +79,24 @@ CREATE TABLE IF NOT EXISTS saved_products (
     UNIQUE(user_id, ebay_item_id)
 );
 
-CREATE TABLE IF NOT EXISTS winning_discovery_runs (
+
+
+
+-- Product Hunter personal watchlist (one row per user + eBay item)
+CREATE TABLE IF NOT EXISTS product_hunter_watchlist (
     id UUID PRIMARY KEY,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    status VARCHAR(32) NOT NULL DEFAULT 'queued',
-    progress_percent INTEGER NOT NULL DEFAULT 0,
-    progress_message TEXT NOT NULL,
-    target_count INTEGER NOT NULL DEFAULT 100,
-    qualifying_count INTEGER NOT NULL DEFAULT 0,
-    min_verified_sales_30d INTEGER NOT NULL DEFAULT 15,
-    verified_sales_available BOOLEAN NOT NULL DEFAULT FALSE,
-    data_source TEXT NOT NULL,
-    error_message TEXT,
-    results_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    ebay_item_id VARCHAR(128) NOT NULL,
+    title TEXT NOT NULL,
+    image_url TEXT,
+    item_url TEXT,
+    price NUMERIC(12, 2),
+    currency VARCHAR(8),
+    seller VARCHAR(256),
+    sold_qty INTEGER,
+    notes TEXT DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    completed_at TIMESTAMPTZ
-);
-
-CREATE TABLE IF NOT EXISTS winning_discovery_history (
-    id BIGSERIAL PRIMARY KEY,
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    run_id UUID NOT NULL REFERENCES winning_discovery_runs(id) ON DELETE CASCADE,
-    ebay_item_id VARCHAR(128) NOT NULL,
-    displayed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE(user_id, run_id, ebay_item_id)
-);
-
--- Global permanent Winning Products discovery memory (cross-category, cross-keyword, future sessions)
-CREATE TABLE IF NOT EXISTS winning_discovery_seen (
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    ebay_item_id VARCHAR(128) NOT NULL,
-    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    source_run_id TEXT DEFAULT '',
-    source_category_label TEXT DEFAULT '',
-    title_fingerprint TEXT DEFAULT '',
-    title TEXT DEFAULT '',
-    PRIMARY KEY (user_id, ebay_item_id)
+    UNIQUE(user_id, ebay_item_id)
 );
 
 CREATE TABLE IF NOT EXISTS api_usage_logs (
@@ -132,7 +113,5 @@ CREATE TABLE IF NOT EXISTS api_usage_logs (
 
 CREATE INDEX IF NOT EXISTS idx_research_user_created ON research_sessions(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_saved_user_created ON saved_products(user_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_winning_runs_user ON winning_discovery_runs(user_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_winning_history_user_item ON winning_discovery_history(user_id, ebay_item_id);
-CREATE INDEX IF NOT EXISTS idx_winning_seen_user_item ON winning_discovery_seen(user_id, ebay_item_id);
 CREATE INDEX IF NOT EXISTS idx_api_usage_user_date ON api_usage_logs(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_hunter_watchlist_user_created ON product_hunter_watchlist(user_id, created_at DESC);

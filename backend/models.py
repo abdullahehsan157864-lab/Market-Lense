@@ -105,3 +105,38 @@ class ExportRequest(BaseModel):
     format: str = Field("csv", description="csv or xlsx")
     filename_prefix: str = Field("market_lens_research")
 
+
+class ProductHunterSearchRequest(BaseModel):
+    """Product Hunter search: keyword OR category_id is required (validated in router)."""
+
+    query: Optional[str] = Field(None, max_length=200, description="Keyword search (Browse API q)")
+    category_id: Optional[str] = Field(None, max_length=32, description="eBay category ID (Browse API category_ids)")
+    seller_username: Optional[str] = Field(None, max_length=128, description="Competitor seller username filter")
+    marketplace: str = Field("US", description="US, UK, AU, DE or CA")
+    min_price: Optional[float] = Field(None, ge=0)
+    max_price: Optional[float] = Field(None, ge=0)
+    condition: Optional[str] = Field(None, description="NEW, USED or ALL")
+    limit: int = Field(50, ge=1, le=200)
+    offset: int = Field(0, ge=0, le=10000)
+
+
+class ProductHunterWatchlistRequest(BaseModel):
+    ebay_item_id: str = Field(..., min_length=3, max_length=128)
+    title: str = Field(..., min_length=1, max_length=500)
+    image_url: Optional[str] = Field(None, max_length=2000)
+    item_url: Optional[str] = Field(None, max_length=2000)
+    price: Optional[float] = Field(None, ge=0)
+    currency: Optional[str] = Field(None, max_length=8)
+    seller: Optional[str] = Field(None, max_length=256)
+    sold_qty: Optional[int] = Field(None, ge=0)
+    notes: str = Field("", max_length=1000)
+
+
+class ProductHunterDraftRequest(BaseModel):
+    """Import-as-draft payload: title/image/price only. Never auto-publishes."""
+
+    title: str = Field(..., min_length=1, max_length=500)
+    image_url: Optional[str] = Field(None, max_length=2000)
+    price: Optional[float] = Field(None, ge=0)
+    currency: Optional[str] = Field(None, max_length=8)
+
