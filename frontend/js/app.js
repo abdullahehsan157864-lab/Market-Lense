@@ -722,11 +722,16 @@ const crCat = $("cr-category");
       });
 
       if (res.pool_exhausted || !state.supplierDiscovered.length) {
-        notice.className = "alert-banner warn";
-        notice.textContent = `All unseen $0/mo US suppliers in "${res.category}" have already been shown. Click "Reset Seen Suppliers" to view them again or choose another category.`;
+        if (!res.pool_exhausted && (res.below_threshold_count || 0) > 0) {
+          notice.className = "alert-banner warn";
+          notice.textContent = `Found ${res.below_threshold_count} supplier(s) but none passed the 24h-responsiveness filter (need a verified contact and/or public catalog signals). Try another category, or click "Find New US Suppliers" again for the next best matches.`;
+        } else {
+          notice.className = "alert-banner warn";
+          notice.textContent = `All unseen $0/mo US suppliers in "${res.category}" have already been shown. Click "Reset Seen Suppliers" to view them again or choose another category.`;
+        }
       } else {
         notice.className = "alert-banner ok";
-        notice.textContent = `Discovered & live-checked ${res.total_found} fresh $0/mo US suppliers for ${res.category} (never repeats previously shown). Click "Inspect & Email" to request their catalog CSV/XLSX.`;
+        notice.textContent = `Discovered & live-checked ${res.total_found} fresh $0/mo US suppliers for ${res.category}, ranked by Responsiveness Score (most likely to send a catalog within 24 hours first; never repeats previously shown). Click "Inspect & Email" to request their catalog CSV/XLSX.`;
       }
       renderDiscoveredSuppliers(state.supplierDiscovered);
     } catch (err) {
@@ -761,6 +766,11 @@ const crCat = $("cr-category");
     }
     grid.innerHTML = suppliers.map((s, idx) => {
       const sig = s.signals || {};
+      const resp = s.responsiveness || {};
+      const rs = resp.signals || {};
+      const score = resp.score != null ? Number(resp.score) : null;
+      const scoreBadge = score == null ? "" : `<span class="badge ${score >= 70 ? "ok" : score >= 50 ? "info" : score >= 35 ? "warn" : "neutral"}">Responsiveness: ${score}/100${resp.label ? ` (${esc(resp.label)})` : ""}</span>`;
+      const mark = (on) => on ? '<span style="color:#10b981;">&#10003;</span>' : '<span class="meta-text">&#8212;</span>';
       return `
         <article class="card" style="display:flex;flex-direction:column;gap:10px;">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
@@ -779,6 +789,15 @@ const crCat = $("cr-category");
           </div>
           <div class="meta-text">
             <strong>Email:</strong> ${s.primary_email ? `<span style="color:#10b981;">${esc(s.primary_email)}</span>` : "Check contact / wholesale form"}
+          </div>
+          ${scoreBadge ? `<div>${scoreBadge}</div>` : ""}
+          <div class="meta-text" style="line-height:1.7;">
+            ${mark(rs.verified_email)} Verified business email<br/>
+            ${mark(rs.whatsapp_contact)} WhatsApp number${s.whatsapp_number ? `: ${esc(s.whatsapp_number)}` : ""}<br/>
+            ${mark(rs.public_catalog_link)} Public catalog / price-list link${s.catalog_url ? ` <a href="${esc(s.catalog_url)}" target="_blank" rel="noopener">Open &nearr;</a>` : ""}<br/>
+            ${mark(rs.active_listings)} Active listings on website<br/>
+            ${mark(rs.recent_activity)} Recent website activity<br/>
+            ${mark(rs.fast_response_or_dispatch)} Fast response / 24h dispatch${sig.response_time_hint ? ` <span class="meta-text">(${esc(sig.response_time_hint)})</span>` : ""}
           </div>
           <div class="btn-row" style="margin-top:auto;">
             <button class="btn btn-primary btn-sm" style="flex:1" data-si-inspect-idx="${idx}">Inspect &amp; Email &rarr;</button>

@@ -16,6 +16,7 @@ import json
 import re
 import socket
 import uuid
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import parse_qs, quote_plus, unquote, urljoin, urlparse
 
@@ -710,6 +711,143 @@ def _detect_policy_signals(combined_text: str) -> Dict[str, Any]:
     }
 
 
+# --- Finder responsiveness signals (likely to send a catalog within 24 hours) ---
+MIN_RESPONSIVENESS_SCORE = 35
+
+
+def _extract_whatsapp_number(combined_html: str, combined_text: str) -> str:
+    """Extract a WhatsApp number from wa.me / api.whatsapp.com links or 'WhatsApp: <number>' text."""
+    for pat in (
+        r"wa\.me/(\d{7,15})",
+        r"api\.whatsapp\.com/send\?phone=(\d{7,15})",
+        r"whatsapp\.com/send\?phone=(\d{7,15})",
+    ):
+        m = re.search(pat, combined_html, flags=re.IGNORECASE)
+        if m:
+            return m.group(1)
+    m = re.search(r"whatsapp[^0-9+]{0,30}(\+?\d[\d\s().-]{6,}\d)", combined_text, flags=re.IGNORECASE)
+    if m:
+        digits = re.sub(r"\D", "", m.group(1))
+        if len(digits) >= 10:
+            return digits
+    return ""
+
+
+def _extract_catalog_links(base_url: str, base_domain: str, raw_html: str) -> List[str]:
+    """Public catalog / price-list / downloadable feed links on the supplier's own domain."""
+    links: List[str] = []
+    seen: Set[str] = set()
+    for href in re.findall(r'href=["\']([^"\'#]+)["\']', raw_html, flags=re.IGNORECASE):
+        full = urljoin(base_url, html.unescape(href.strip()))
+        if _normalize_domain(full) != base_domain or full in seen:
+            continue
+        low = full.lower()
+        is_file = low.endswith((".csv", ".xlsx", ".xls")) or (
+            low.endswith(".pdf")
+            and any(k in low for k in ("catalog", "price", "pricelist", "price-list"))
+        )
+        is_page = any(
+            k in low
+            for k in ("catalog", "price-list", "pricelist", "price_list", "wholesale-catalog", "download")
+        )
+        if is_file or is_page:
+            seen.add(full)
+            links.append(full)
+    return links[:3]
+
+
+def _count_listing_links(base_url: str, base_domain: str, raw_html: str) -> int:
+    """Count same-domain product/listing page links (active-listings signal)."""
+    seen: Set[str] = set()
+    count = 0
+    for href in re.findall(r'href=["\']([^"\'#]+)["\']', raw_html, flags=re.IGNORECASE):
+        full = urljoin(base_url, html.unescape(href.strip()))
+        if _normalize_domain(full) != base_domain or full in seen:
+            continue
+        low = full.lower()
+        if any(
+            k in low
+            for k in ("/product", "/products", "/shop", "/store", "/collection", "/collections", "/item", "/sku", "/catalog")
+        ):
+            seen.add(full)
+            count += 1
+    return count
+
+
+def _detect_responsiveness_signals(combined_text: str) -> Dict[str, Any]:
+    """Recent-activity cues (current year / new-arrivals copy) and stated response-time hints."""
+    low = combined_text.lower()
+    recent = (str(datetime.now().year) in combined_text) or any(
+        k in low for k in ("new arrivals", "just added", "recently added", "new products", "latest products")
+    )
+    hint = ""
+    m = re.search(
+        r"(replies|reply|responds|respond|response)[^.;]{0,40}within\s+(\d{1,3})\s*(hours?|hrs?|business days?)",
+        low,
+    )
+    if m:
+        hint = f"{m.group(1)} within {m.group(2)} {m.group(3)}"
+    return {"recent_activity_confirmed": recent, "response_time_hint": hint}
+
+
+def compute_responsiveness(supplier: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Responsiveness Score (0-100) for the Supplier Finder only.
+    Heaviest weight on a verified contact email and a public catalog/price-list link.
+    Unreachable sites are capped below the finder threshold. Missing fields score 0 for that signal.
+    """
+    sig = supplier.get("signals") or {}
+    emails = supplier.get("emails") or []
+    verified_email = bool(supplier.get("primary_email") or (emails and emails[0]))
+    public_catalog = bool(
+        supplier.get("catalog_url")
+        or sig.get("public_catalog_link_confirmed")
+        or sig.get("catalog_feed_confirmed")
+    )
+    whatsapp = bool(supplier.get("whatsapp_number") or sig.get("whatsapp_confirmed"))
+    try:
+        listing_count = int(supplier.get("listing_links_count") or 0)
+    except (TypeError, ValueError):
+        listing_count = 0
+    active_listings = bool(sig.get("active_listings_confirmed")) or listing_count >= 3
+    recent_activity = bool(sig.get("recent_activity_confirmed"))
+    fast_response = bool(sig.get("fast_dispatch_confirmed") or sig.get("response_time_hint"))
+
+    score = (
+        (25 if verified_email else 0)
+        + (25 if public_catalog else 0)
+        + (10 if whatsapp else 0)
+        + (10 if active_listings else 0)
+        + (10 if recent_activity else 0)
+        + (10 if fast_response else 0)
+        + (5 if sig.get("dropship_program_confirmed") else 0)
+        + (5 if sig.get("us_warehouse_confirmed") else 0)
+    )
+    if supplier.get("reachable") is False:
+        score = min(score, 30)
+
+    if score >= 70:
+        label = "High - likely 24h catalog reply"
+    elif score >= 50:
+        label = "Medium"
+    elif score >= MIN_RESPONSIVENESS_SCORE:
+        label = "Low"
+    else:
+        label = "Unlikely to reply fast"
+    return {
+        "score": score,
+        "label": label,
+        "signals": {
+            "verified_email": verified_email,
+            "whatsapp_contact": whatsapp,
+            "public_catalog_link": public_catalog,
+            "active_listings": active_listings,
+            "recent_activity": recent_activity,
+            "fast_response_or_dispatch": fast_response,
+        },
+    }
+
+
 def build_supplier_outreach_email(
     company_name: str,
     website_url: str,
@@ -809,6 +947,14 @@ async def inspect_supplier_website(
     emails = _extract_emails(combined_html)
     phones = _extract_phones(combined_text)
     signals = _detect_policy_signals(combined_text)
+    # Finder responsiveness signals (additive; email draft section unchanged)
+    whatsapp_number = _extract_whatsapp_number(combined_html, combined_text)
+    catalog_links = _extract_catalog_links(clean_url, domain, combined_html)
+    listing_links_count = _count_listing_links(clean_url, domain, combined_html)
+    signals.update(_detect_responsiveness_signals(combined_text))
+    signals["whatsapp_confirmed"] = bool(whatsapp_number)
+    signals["public_catalog_link_confirmed"] = bool(catalog_links)
+    signals["active_listings_confirmed"] = listing_links_count >= 3
     company_name = title.split("|")[0].split("–")[0].split("-")[0].strip() if title else domain
 
     # Fallback check against curated verified pool if homepage blocked/JS-only
@@ -865,6 +1011,21 @@ async def inspect_supplier_website(
         "emails": emails,
         "primary_email": to_email,
         "phones": phones,
+        "whatsapp_number": whatsapp_number,
+        "catalog_url": catalog_links[0] if catalog_links else "",
+        "catalog_links": catalog_links,
+        "listing_links_count": listing_links_count,
+        "responsiveness": compute_responsiveness(
+            {
+                "primary_email": to_email,
+                "emails": emails,
+                "signals": signals,
+                "whatsapp_number": whatsapp_number,
+                "catalog_url": catalog_links[0] if catalog_links else "",
+                "listing_links_count": listing_links_count,
+                "reachable": http_status == 200,
+            }
+        ),
         "contact_url": contact_links[0] if contact_links else clean_url,
         "wholesale_url": wholesale_links[0] if wholesale_links else "",
         "shipping_url": shipping_links[0] if shipping_links else "",
@@ -1044,7 +1205,10 @@ async def discover_us_suppliers(
 
     # Strictly never repeat already-seen suppliers: if pool is exhausted, return empty cleanly
     pool_exhausted = len(candidates) == 0
-    selected = candidates[:max_results]
+    # Inspect a wider candidate set so the finder can surface the highest
+    # Responsiveness Scores first (likely-to-reply within 24 hours).
+    inspect_cap = min(16, max(max_results * 2, max_results))
+    selected = candidates[:inspect_cap]
     sem = asyncio.Semaphore(5)
 
     async def _check_one(cand: Dict[str, str]) -> Optional[Dict[str, Any]]:
@@ -1063,15 +1227,20 @@ async def discover_us_suppliers(
     inspected_raw = await asyncio.gather(*[_check_one(c) for c in selected])
     suppliers: List[Dict[str, Any]] = [s for s in inspected_raw if s is not None]
 
-    # Rank reachable suppliers with verified emails & blind/US/dropship signals first
-    suppliers.sort(
-        key=lambda s: (
-            1 if s.get("reachable") else 0,
-            1 if s.get("primary_email") else 0,
-            sum(1 for v in (s.get("signals") or {}).values() if v),
-        ),
-        reverse=True,
-    )
+    # Attach Responsiveness Scores, rank high-first (stable for ties), and
+    # keep only suppliers likely to send a catalog within 24 hours of being asked.
+    for _idx, sup in enumerate(suppliers):
+        sup["responsiveness"] = compute_responsiveness(sup)
+        sup["_rank_idx"] = _idx
+    suppliers.sort(key=lambda s: (-int((s.get("responsiveness") or {}).get("score") or 0), s.get("_rank_idx", 0)))
+    for sup in suppliers:
+        sup.pop("_rank_idx", None)
+    below_threshold = [
+        s for s in suppliers if int((s.get("responsiveness") or {}).get("score") or 0) < MIN_RESPONSIVENESS_SCORE
+    ]
+    suppliers = [
+        s for s in suppliers if int((s.get("responsiveness") or {}).get("score") or 0) >= MIN_RESPONSIVENESS_SCORE
+    ][:max_results]
 
     # Persist returned domains so future clicks / sessions never repeat them
     record_seen_suppliers(user_id, suppliers, clean_cat)
@@ -1083,6 +1252,8 @@ async def discover_us_suppliers(
         "pool_exhausted": pool_exhausted,
         "seen_count": len(skip_domains) + len(suppliers),
         "total_found": len(suppliers),
+        "below_threshold_count": len(below_threshold),
+        "min_responsiveness_score": MIN_RESPONSIVENESS_SCORE,
         "live_web_candidates": len(live_hits),
         "suppliers": suppliers,
         "fetched_at": utc_now_iso(),

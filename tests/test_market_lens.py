@@ -905,5 +905,101 @@ class TestMarketLensSuite(unittest.TestCase):
         self.assertEqual(self.client.get("/api/product-hunter/watchlist", headers=headers).json()["watchlist"], [])
 
 
+    def test_23_supplier_finder_responsiveness_scoring_and_filter(self) -> None:
+        from unittest.mock import patch
+        from urllib.parse import urlparse
+
+        from backend.services.us_suppliers import compute_responsiveness
+
+        # Unit: empty supplier scores 0; unreachable sites are capped below the finder threshold
+        self.assertEqual(compute_responsiveness({})["score"], 0)
+        capped = compute_responsiveness({
+            "reachable": False,
+            "primary_email": "sales@x.com",
+            "catalog_url": "https://x.com/catalog.csv",
+            "whatsapp_number": "18005550199",
+        })
+        self.assertEqual(capped["score"], 30)
+        full = compute_responsiveness({
+            "reachable": True,
+            "primary_email": "sales@x.com",
+            "catalog_url": "https://x.com/catalog.csv",
+            "whatsapp_number": "18005550199",
+            "listing_links_count": 5,
+            "signals": {
+                "recent_activity_confirmed": True,
+                "fast_dispatch_confirmed": True,
+                "dropship_program_confirmed": True,
+                "us_warehouse_confirmed": True,
+            },
+        })
+        self.assertEqual(full["score"], 100)
+        self.assertTrue(full["signals"]["public_catalog_link"])
+
+        headers = self._register_and_get_headers("sup_resp@marketlens.test", "Responsiveness Tester")
+
+        async def _fake_ddg(query: str, max_urls: int = 12):
+            return [
+                {"url": "https://alphawholesale.com", "domain": "alphawholesale.com", "title": "Alpha"},
+                {"url": "https://betawholesale.com", "domain": "betawholesale.com", "title": "Beta"},
+                {"url": "https://gammawholesale.com", "domain": "gammawholesale.com", "title": "Gamma"},
+            ]
+
+        async def _fake_inspect(url: str, category: str = "Home & Kitchen", sender_name: str = "Seller"):
+            dom = (urlparse(url).hostname or "").lower().removeprefix("www.")
+            base = {
+                "url": url, "domain": dom, "name": dom, "description": "US Wholesaler",
+                "http_status": 200, "emails": [], "primary_email": "", "phones": [],
+                "signals": {}, "dispatch_speed": "", "blind_shipping": "", "dropship_friendly": "",
+                "fee_model": "$0/mo", "signup_ease": "Easy", "is_middleman_blocked": False,
+            }
+            if dom == "alphawholesale.com":
+                base.update({
+                    "reachable": True,
+                    "emails": ["sales@alphawholesale.com"],
+                    "primary_email": "sales@alphawholesale.com",
+                    "whatsapp_number": "18005550199",
+                    "catalog_url": "https://alphawholesale.com/catalog.csv",
+                    "listing_links_count": 5,
+                    "signals": {
+                        "us_warehouse_confirmed": True,
+                        "blind_shipping_confirmed": True,
+                        "fast_dispatch_confirmed": True,
+                        "dropship_program_confirmed": True,
+                        "catalog_feed_confirmed": True,
+                        "recent_activity_confirmed": True,
+                    },
+                })
+            elif dom == "betawholesale.com":
+                base.update({
+                    "reachable": True,
+                    "emails": ["sales@betawholesale.com"],
+                    "primary_email": "sales@betawholesale.com",
+                    "signals": {"fast_dispatch_confirmed": True, "us_warehouse_confirmed": True},
+                })
+            else:  # gamma: unreachable, no contact signals -> filtered out
+                base.update({"reachable": False, "http_status": None})
+            return base
+
+        with (
+            patch("backend.services.us_suppliers._search_duckduckgo_suppliers", new=_fake_ddg),
+            patch("backend.services.us_suppliers.inspect_supplier_website", new=_fake_inspect),
+        ):
+            r = self.client.post(
+                "/api/suppliers/discover",
+                headers=headers,
+                json={"category": "Zzz No Match Category", "free_account_only": True, "max_results": 3},
+            )
+        self.assertEqual(r.status_code, 200, r.text)
+        data = r.json()
+        domains = [s["domain"] for s in data["suppliers"]]
+        self.assertEqual(domains, ["alphawholesale.com", "betawholesale.com"])  # high-score first, weak filtered
+        self.assertEqual(data["total_found"], 2)
+        self.assertEqual(data["below_threshold_count"], 1)
+        self.assertEqual(data["min_responsiveness_score"], 35)
+        self.assertGreater(data["suppliers"][0]["responsiveness"]["score"], data["suppliers"][1]["responsiveness"]["score"])
+        self.assertTrue(data["suppliers"][0]["responsiveness"]["signals"]["public_catalog_link"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
