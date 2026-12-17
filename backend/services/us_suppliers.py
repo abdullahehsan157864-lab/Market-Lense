@@ -1177,7 +1177,7 @@ async def discover_us_suppliers(
     terms.append("-site:amazon.com -site:ebay.com -site:walmart.com -site:aliexpress.com -site:temu.com")
     ddg_query = " ".join(terms)
 
-    live_hits = await _search_duckduckgo_suppliers(ddg_query, max_urls=10)
+    live_hits = await _search_duckduckgo_suppliers(ddg_query, max_urls=50)
     for hit in live_hits:
         dom = hit["domain"]
         if dom in skip_domains or dom in seen_local:
@@ -1214,6 +1214,9 @@ async def discover_us_suppliers(
             reverse=True,
         )
 
+    # Rotate curated picks so different suppliers surface each search
+    random.shuffle(matching_curated)
+
     for item in matching_curated:
         dom = item["domain"]
         if dom not in seen_local:
@@ -1249,19 +1252,23 @@ async def discover_us_suppliers(
 
     # Attach Responsiveness Scores + requirements flag, rank requirement-meeting
     # suppliers first (verified contact + public catalog + 24h signal), then by score.
+    # Add tiny random tiebreaker so equal-ranked suppliers rotate across searches.
     for _idx, sup in enumerate(suppliers):
         sup["responsiveness"] = compute_responsiveness(sup)
         sup["requirements_met"] = supplier_meets_requirements(sup)
         sup["_rank_idx"] = _idx
+        sup["_rand_tie"] = random.random()
     suppliers.sort(
         key=lambda s: (
             1 if s.get("requirements_met") else 0,
             int((s.get("responsiveness") or {}).get("score") or 0),
+            s.get("_rand_tie", 0),
         ),
         reverse=True,
     )
     for sup in suppliers:
         sup.pop("_rank_idx", None)
+        sup.pop("_rand_tie", None)
     below_threshold = [
         s for s in suppliers if int((s.get("responsiveness") or {}).get("score") or 0) < MIN_RESPONSIVENESS_SCORE
     ]
