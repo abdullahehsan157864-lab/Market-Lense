@@ -16,6 +16,7 @@ import json
 import re
 import socket
 import uuid
+import random
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import parse_qs, quote_plus, unquote, urljoin, urlparse
@@ -1205,6 +1206,9 @@ async def discover_us_suppliers(
 
     # Strictly never repeat already-seen suppliers: if pool is exhausted, return empty cleanly
     pool_exhausted = len(candidates) == 0
+    # Rotate candidate order on every run so each "Find New US Suppliers" click surfaces
+    # different unseen suppliers instead of the same ones repeatedly.
+    random.shuffle(candidates)
     # Inspect a wider candidate set so the finder can surface the highest
     # Responsiveness Scores first (likely-to-reply within 24 hours).
     inspect_cap = min(16, max(max_results * 2, max_results))
