@@ -791,6 +791,22 @@ def _detect_responsiveness_signals(combined_text: str) -> Dict[str, Any]:
     return {"recent_activity_confirmed": recent, "response_time_hint": hint}
 
 
+def supplier_meets_requirements(supplier: Dict[str, Any]) -> bool:
+    """
+    A supplier 'meets requirements' only when it has a verified contact
+    (business email or WhatsApp), a public catalog/price-list link, and
+    a freshness/dispatch signal (recent activity or fast 24h dispatch).
+    Used purely to surface the best suppliers first in the Finder.
+    """
+    sig = supplier.get("signals") or {}
+    resp = compute_responsiveness(supplier)
+    rs = resp.get("signals") or {}
+    verified_contact = bool(rs.get("verified_email") or rs.get("whatsapp_contact"))
+    public_catalog = bool(rs.get("public_catalog_link"))
+    freshness_or_dispatch = bool(rs.get("recent_activity") or rs.get("fast_response_or_dispatch"))
+    return bool(verified_contact and public_catalog and freshness_or_dispatch)
+
+
 def compute_responsiveness(supplier: Dict[str, Any]) -> Dict[str, Any]:
     """
     Responsiveness Score (0-100) for the Supplier Finder only.
@@ -1209,9 +1225,9 @@ async def discover_us_suppliers(
     # Rotate candidate order on every run so each "Find New US Suppliers" click surfaces
     # different unseen suppliers instead of the same ones repeatedly.
     random.shuffle(candidates)
-    # Inspect a wider candidate set so the finder can surface the highest
-    # Responsiveness Scores first (likely-to-reply within 24 hours).
-    inspect_cap = min(16, max(max_results * 2, max_results))
+    # Inspect a wider candidate set so the finder can surface suppliers that actually
+    # meet the requirements (verified contact + public catalog + freshness/24h dispatch).
+    inspect_cap = min(40, max(max_results * 4, max_results))
     selected = candidates[:inspect_cap]
     sem = asyncio.Semaphore(5)
 
@@ -1231,12 +1247,19 @@ async def discover_us_suppliers(
     inspected_raw = await asyncio.gather(*[_check_one(c) for c in selected])
     suppliers: List[Dict[str, Any]] = [s for s in inspected_raw if s is not None]
 
-    # Attach Responsiveness Scores, rank high-first (stable for ties), and
-    # keep only suppliers likely to send a catalog within 24 hours of being asked.
+    # Attach Responsiveness Scores + requirements flag, rank requirement-meeting
+    # suppliers first (verified contact + public catalog + 24h signal), then by score.
     for _idx, sup in enumerate(suppliers):
         sup["responsiveness"] = compute_responsiveness(sup)
+        sup["requirements_met"] = supplier_meets_requirements(sup)
         sup["_rank_idx"] = _idx
-    suppliers.sort(key=lambda s: (-int((s.get("responsiveness") or {}).get("score") or 0), s.get("_rank_idx", 0)))
+    suppliers.sort(
+        key=lambda s: (
+            1 if s.get("requirements_met") else 0,
+            int((s.get("responsiveness") or {}).get("score") or 0),
+        ),
+        reverse=True,
+    )
     for sup in suppliers:
         sup.pop("_rank_idx", None)
     below_threshold = [
@@ -1246,6 +1269,10 @@ async def discover_us_suppliers(
         s for s in suppliers if int((s.get("responsiveness") or {}).get("score") or 0) >= MIN_RESPONSIVENESS_SCORE
     ][:max_results]
 
+    # Recompute counts after filtering
+    total_found = len(suppliers)
+    below_threshold_count = len(below_threshold)
+
     # Persist returned domains so future clicks / sessions never repeat them
     record_seen_suppliers(user_id, suppliers, clean_cat)
 
@@ -1254,9 +1281,9 @@ async def discover_us_suppliers(
         "keyword": clean_kw,
         "free_account_only": free_account_only,
         "pool_exhausted": pool_exhausted,
-        "seen_count": len(skip_domains) + len(suppliers),
-        "total_found": len(suppliers),
-        "below_threshold_count": len(below_threshold),
+        "seen_count": len(skip_domains) + total_found,
+        "total_found": total_found,
+        "below_threshold_count": below_threshold_count,
         "min_responsiveness_score": MIN_RESPONSIVENESS_SCORE,
         "live_web_candidates": len(live_hits),
         "suppliers": suppliers,

@@ -1205,5 +1205,31 @@ class TestMarketLensSuite(unittest.TestCase):
             reload_ebay_env("production", "", "", enable_marketplace_insights=False)
 
 
+    def test_26_supplier_meets_requirements_logic(self) -> None:
+        from backend.services.us_suppliers import supplier_meets_requirements
+
+        # Meets all: verified email + catalog + recent activity
+        self.assertTrue(supplier_meets_requirements({
+            "primary_email": "sales@x.com",
+            "catalog_url": "https://x.com/catalog.csv",
+            "signals": {
+                "public_catalog_link_confirmed": True,
+                "recent_activity_confirmed": True,
+            },
+        }))
+        # Missing catalog -> not meeting requirements
+        self.assertFalse(supplier_meets_requirements({
+            "primary_email": "sales@x.com",
+            "signals": {"recent_activity_confirmed": True},
+        }))
+        # Missing verified contact -> not meeting requirements
+        self.assertFalse(supplier_meets_requirements({
+            "catalog_url": "https://x.com/catalog.csv",
+            "signals": {"public_catalog_link_confirmed": True, "recent_activity_confirmed": True},
+        }))
+        # Empty -> false
+        self.assertFalse(supplier_meets_requirements({}))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

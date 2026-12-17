@@ -781,6 +781,7 @@ const crCat = $("cr-category");
               <a class="meta-text" href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.domain)} &nearr;</a>
             </div>
             <span class="badge ${s.reachable ? "ok" : "warn"}">${s.reachable ? "Live Verified" : "Check Link"}</span>
+            ${s.requirements_met ? '<span class="badge ok" title="Verified contact + public catalog + freshness/24h dispatch">Meets Requirements</span>' : ''}
           </div>
           <p class="meta-text" style="margin:0;">${esc(s.description || s.dropship_friendly || "US Wholesale Supplier")}</p>
           <div class="badge-row">
