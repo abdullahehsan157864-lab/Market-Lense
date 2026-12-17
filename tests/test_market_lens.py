@@ -1230,6 +1230,73 @@ class TestMarketLensSuite(unittest.TestCase):
         # Empty -> false
         self.assertFalse(supplier_meets_requirements({}))
 
+    def test_27_supplier_no_repeat_across_discover_calls(self) -> None:
+        from unittest.mock import patch
+        from urllib.parse import urlparse
+
+        headers = self._register_and_get_headers("sup_repeat@marketlens.test", "Repeat Tester")
+
+        async def _ddg_side_effect(query: str, max_urls: int = 50):
+            return [
+                {"url": "https://supalpha.example.com", "domain": "supalpha.example.com", "title": "Alpha"},
+                {"url": "https://supbeta.example.com", "domain": "supbeta.example.com", "title": "Beta"},
+            ]
+
+        async def _inspect_side_effect(url: str, category: str = "Home & Kitchen", sender_name: str = "Seller"):
+            dom = (urlparse(url).hostname or "").lower().removeprefix("www.")
+            if dom == "supalpha.example.com":
+                return {
+                    "url": url, "domain": dom, "name": dom,
+                    "reachable": True, "primary_email": "s@supalpha.example.com",
+                    "catalog_url": "https://supalpha.example.com/catalog.csv",
+                    "whatsapp_number": "18005550199", "emails": ["s@supalpha.example.com"],
+                    "signals": {
+                        "us_warehouse_confirmed": True, "blind_shipping_confirmed": True,
+                        "fast_dispatch_confirmed": True, "dropship_program_confirmed": True,
+                        "catalog_feed_confirmed": True, "recent_activity_confirmed": True,
+                    },
+                }
+            return {
+                "url": url, "domain": dom, "name": dom,
+                "reachable": True, "primary_email": "s@supbeta.example.com",
+                "catalog_url": "https://supbeta.example.com/catalog.csv",
+                "whatsapp_number": "18005550198", "emails": ["s@supbeta.example.com"],
+                "signals": {
+                    "us_warehouse_confirmed": True, "blind_shipping_confirmed": True,
+                    "fast_dispatch_confirmed": True, "dropship_program_confirmed": True,
+                    "catalog_feed_confirmed": True, "recent_activity_confirmed": True,
+                },
+            }
+
+        from backend.database import db_session
+        from backend.services.us_suppliers import discover_us_suppliers
+
+        with db_session() as conn:
+            row = conn.execute(
+                "SELECT id FROM users WHERE email = ?", ("sup_repeat@marketlens.test",)
+            ).fetchone()
+        self.assertIsNotNone(row, "test user not registered")
+
+        with (
+            patch("backend.services.us_suppliers._search_duckduckgo_suppliers", new=_ddg_side_effect),
+            patch("backend.services.us_suppliers.inspect_supplier_website", new=_inspect_side_effect),
+        ):
+            r1 = asyncio.run(discover_us_suppliers(
+                user_id=str(row["id"]),
+                category="Nonexistent Category For Test",
+                max_results=15,
+            ))
+            self.assertTrue(len(r1["suppliers"]) > 0, r1)
+            # After first call, seen domains recorded; second call must not repeat them
+            r2 = asyncio.run(discover_us_suppliers(
+                user_id=str(row["id"]),
+                category="Nonexistent Category For Test",
+                max_results=15,
+            ))
+            domains2 = [s["domain"] for s in r2["suppliers"]]
+            for d in domains2:
+                self.assertNotIn(d, {"supalpha.example.com", "supbeta.example.com"})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
