@@ -1177,7 +1177,7 @@ async def discover_us_suppliers(
     terms.append("-site:amazon.com -site:ebay.com -site:walmart.com -site:aliexpress.com -site:temu.com")
     ddg_query = " ".join(terms)
 
-    live_hits = await _search_duckduckgo_suppliers(ddg_query, max_urls=200)
+    live_hits = await _search_duckduckgo_suppliers(ddg_query, max_urls=500)
     for hit in live_hits:
         dom = hit["domain"]
         if dom in skip_domains or dom in seen_local:
@@ -1230,7 +1230,7 @@ async def discover_us_suppliers(
     random.shuffle(candidates)
     # Inspect a wider candidate set so the finder can surface suppliers that actually
     # meet the requirements (verified contact + public catalog + freshness/24h dispatch).
-    inspect_cap = min(80, max(max_results * 4, max_results))
+    inspect_cap = min(200, max(max_results * 4, max_results))
     selected = candidates[:inspect_cap]
     sem = asyncio.Semaphore(5)
 
