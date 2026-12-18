@@ -1139,12 +1139,18 @@ def record_seen_suppliers(user_id: str, suppliers: List[Dict[str, Any]], categor
             )
 
 
-def clear_user_seen_suppliers(user_id: str) -> int:
+def clear_user_seen_suppliers(user_id: str, category: Optional[str] = None) -> int:
     with db_session() as conn:
-        cur = conn.execute(
-            "DELETE FROM supplier_seen_history WHERE user_id = ?",
-            (user_id,),
-        )
+        if category:
+            cur = conn.execute(
+                "DELETE FROM supplier_seen_history WHERE user_id = ? AND (category = ? OR category = 'All')",
+                (user_id, (category or "All").strip()),
+            )
+        else:
+            cur = conn.execute(
+                "DELETE FROM supplier_seen_history WHERE user_id = ?",
+                (user_id,),
+            )
     return cur.rowcount or 0
 
 
@@ -1157,6 +1163,7 @@ async def discover_us_suppliers(
     require_fast_24h: bool = True,
     free_account_only: bool = True,
     max_results: int = 8,
+    skip: int = 0,
 ) -> Dict[str, Any]:
     """
     Find fresh US wholesale dropship-friendly suppliers (rotating unseen domains per run),
@@ -1234,6 +1241,8 @@ async def discover_us_suppliers(
     # Rotate candidate order on every run so each "Find New US Suppliers" click surfaces
     # different unseen suppliers instead of the same ones repeatedly.
     random.shuffle(candidates)
+    if skip > 0:
+        candidates = candidates[skip:]
     # Inspect a wider candidate set so the finder can surface suppliers that actually
     # meet the requirements (verified contact + public catalog + freshness/24h dispatch).
     inspect_cap = min(200, max(max_results * 4, max_results))

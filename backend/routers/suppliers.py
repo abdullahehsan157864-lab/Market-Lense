@@ -52,6 +52,7 @@ class SupplierDiscoverRequest(BaseModel):
     require_fast_24h: bool = Field(default=True)
     free_account_only: bool = Field(default=True)
     max_results: int = Field(default=8, ge=1, le=15)
+    skip: int = Field(default=0, ge=0)
 
 
 class SupplierInspectRequest(BaseModel):
@@ -104,15 +105,17 @@ async def discover_suppliers_endpoint(
         require_fast_24h=req.require_fast_24h,
         free_account_only=req.free_account_only,
         max_results=req.max_results,
+        skip=req.skip,
     )
 
 
 @router.delete("/history")
 def reset_supplier_seen_history_endpoint(
+    category: Optional[str] = Query(default=None),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    cleared = clear_user_seen_suppliers(current_user["id"])
-    return {"status": "cleared", "cleared_count": cleared}
+    cleared = clear_user_seen_suppliers(current_user["id"], category=category)
+    return {"status": "cleared", "cleared_count": cleared, "category": category}
 
 
 @router.post("/inspect")

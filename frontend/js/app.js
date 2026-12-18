@@ -700,8 +700,10 @@ const crCat = $("cr-category");
     e.preventDefault();
     const btn = $("btn-si-find");
     const notice = $("si-finder-notice");
+    const loadMoreBtn = $("btn-si-load-more");
     btn.disabled = true;
     btn.textContent = "Scanning US Suppliers...";
+    if (loadMoreBtn) loadMoreBtn.classList.add("hidden");
     notice.className = "alert-banner info";
     notice.textContent = "Discovering & live-inspecting direct US dropship-friendly suppliers (excluding marketplaces)...";
     notice.classList.remove("hidden");
@@ -735,6 +737,7 @@ const crCat = $("cr-category");
         notice.textContent = `Discovered & live-checked ${res.total_found} fresh $0/mo US suppliers for ${res.category}, ranked by Responsiveness Score (most likely to send a catalog within 24 hours first; never repeats previously shown). Click "Inspect & Email" to request their catalog CSV/XLSX.`;
       }
       renderDiscoveredSuppliers(state.supplierDiscovered);
+      if (loadMoreBtn) loadMoreBtn.classList.toggle("hidden", !(state.supplierDiscovered.length > 0 && !res.pool_exhausted));
     } catch (err) {
       notice.className = "alert-banner error";
       notice.textContent = err.message;
@@ -744,14 +747,66 @@ const crCat = $("cr-category");
     }
   }
 
+  async function handleLoadMoreSuppliers() {
+    const btn = $("btn-si-load-more");
+    const notice = $("si-finder-notice");
+    if (!btn) return;
+    btn.disabled = true;
+    btn.textContent = "Loading more suppliers...";
+    notice.className = "alert-banner info";
+    notice.textContent = "Finding more fresh suppliers...";
+    notice.classList.remove("hidden");
+    try {
+      const res = await MarketLensAPI.post("/api/suppliers/discover", {
+        category: $("si-find-category").value,
+        keyword: $("si-find-keyword").value.trim() || null,
+        require_blind_shipping: $("si-find-blind").checked,
+        require_fast_24h: $("si-find-24h").checked,
+        free_account_only: $("si-find-free") ? $("si-find-free").checked : true,
+        max_results: 8,
+      });
+      const newSuppliers = (res.suppliers || []).filter(s => !state.supplierDiscovered.some(x => x.domain === s.domain));
+      state.supplierDiscovered = state.supplierDiscovered.concat(newSuppliers);
+      newSuppliers.forEach((s) => {
+        if (s.domain && !state.supplierSeenDomains.includes(s.domain)) {
+          state.supplierSeenDomains.push(s.domain);
+        }
+      });
+      if (!newSuppliers.length) {
+        notice.className = "alert-banner warn";
+        notice.textContent = res.pool_exhausted
+          ? `All unseen $0/mo US suppliers in "${res.category}" have already been shown. Click "Reset Seen Suppliers" to view them again or choose another category.`
+          : `No more new suppliers passed the verified-contact filter right now. Try again or change category.`;
+        btn.classList.add("hidden");
+      } else {
+        notice.className = "alert-banner ok";
+        notice.textContent = `Loaded ${newSuppliers.length} more fresh suppliers (total ${state.supplierDiscovered.length}).`;
+        btn.classList.toggle("hidden", !!res.pool_exhausted);
+      }
+      renderDiscoveredSuppliers(state.supplierDiscovered);
+    } catch (err) {
+      notice.className = "alert-banner error";
+      notice.textContent = err.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Load More Suppliers";
+    }
+  }
+
   async function handleResetSupplierHistory() {
     const notice = $("si-finder-notice");
     try {
-      const res = await MarketLensAPI.del("/api/suppliers/history");
+      const cat = $("si-find-category") ? $("si-find-category").value : "";
+      const q = cat ? `?category=${encodeURIComponent(cat)}` : "";
+      const res = await MarketLensAPI.del(`/api/suppliers/history${q}`);
       state.supplierSeenDomains = [];
+      state.supplierDiscovered = [];
+      const loadMoreBtn = $("btn-si-load-more");
+      if (loadMoreBtn) loadMoreBtn.classList.add("hidden");
       notice.className = "alert-banner info";
-      notice.textContent = `Cleared ${res.cleared_count || 0} seen supplier(s) from history. Click "Find New US Suppliers" to discover fresh suppliers again.`;
+      notice.textContent = `Cleared ${res.cleared_count || 0} seen supplier(s) for ${cat || "all categories"}. Click "Find New US Suppliers" to discover fresh suppliers again.`;
       notice.classList.remove("hidden");
+      renderDiscoveredSuppliers([]);
     } catch (err) {
       notice.className = "alert-banner error";
       notice.textContent = err.message;
@@ -1172,6 +1227,7 @@ const crCat = $("cr-category");
     });
     if ($("si-finder-form")) $("si-finder-form").addEventListener("submit", handleFindUsSuppliers);
     if ($("btn-si-reset-history")) $("btn-si-reset-history").addEventListener("click", handleResetSupplierHistory);
+    if ($("btn-si-load-more")) $("btn-si-load-more").addEventListener("click", handleLoadMoreSuppliers);
     if ($("si-inspect-form")) $("si-inspect-form").addEventListener("submit", handleInspectSupplierLink);
     if ($("si-email-to")) $("si-email-to").addEventListener("input", updateOutreachLinks);
     if ($("si-email-subject")) $("si-email-subject").addEventListener("input", updateOutreachLinks);
