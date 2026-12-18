@@ -710,7 +710,6 @@ const crCat = $("cr-category");
       const res = await MarketLensAPI.post("/api/suppliers/discover", {
         category: $("si-find-category").value,
         keyword: $("si-find-keyword").value.trim() || null,
-        exclude_domains: state.supplierSeenDomains,
         require_blind_shipping: $("si-find-blind").checked,
         require_fast_24h: $("si-find-24h").checked,
         free_account_only: $("si-find-free") ? $("si-find-free").checked : true,
@@ -782,6 +781,7 @@ const crCat = $("cr-category");
             </div>
             <span class="badge ${s.reachable ? "ok" : "warn"}">${s.reachable ? "Live Verified" : "Check Link"}</span>
             ${s.requirements_met ? '<span class="badge ok" title="Verified contact + public catalog + freshness/24h dispatch">Meets Requirements</span>' : ''}
+            ${s.fallback ? '<span class="badge warn" title="Fallback: no verified contact, closest match shown">Fallback</span>' : ''}
           </div>
           <p class="meta-text" style="margin:0;">${esc(s.description || s.dropship_friendly || "US Wholesale Supplier")}</p>
           <div class="badge-row">

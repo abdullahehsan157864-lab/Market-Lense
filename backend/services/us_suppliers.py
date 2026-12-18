@@ -1099,16 +1099,22 @@ async def _search_duckduckgo_suppliers(query: str, max_urls: int = 12) -> List[D
     return results
 
 
-def get_user_seen_supplier_domains(user_id: str) -> Set[str]:
+def get_user_seen_supplier_domains(user_id: str, category: Optional[str] = None) -> Set[str]:
     with db_session() as conn:
         saved_rows = conn.execute(
             "SELECT domain FROM saved_suppliers WHERE user_id = ?",
             (user_id,),
         ).fetchall()
-        seen_rows = conn.execute(
-            "SELECT domain FROM supplier_seen_history WHERE user_id = ?",
-            (user_id,),
-        ).fetchall()
+        if category is None:
+            seen_rows = conn.execute(
+                "SELECT domain FROM supplier_seen_history WHERE user_id = ?",
+                (user_id,),
+            ).fetchall()
+        else:
+            seen_rows = conn.execute(
+                "SELECT domain FROM supplier_seen_history WHERE user_id = ? AND (category = ? OR category = 'All')",
+                (user_id, (category or "All").strip()),
+            ).fetchall()
     domains = {str(r["domain"]).lower() for r in saved_rows if r["domain"]}
     domains.update(str(r["domain"]).lower() for r in seen_rows if r["domain"])
     return domains
@@ -1160,7 +1166,7 @@ async def discover_us_suppliers(
     clean_cat = (category or "Home & Kitchen").strip()
     clean_kw = (keyword or "").strip()
     skip_domains = {d.lower().strip() for d in (exclude_domains or set()) if d}
-    skip_domains.update(get_user_seen_supplier_domains(user_id))
+    skip_domains.update(get_user_seen_supplier_domains(user_id, clean_cat))
 
     candidates: List[Dict[str, str]] = []
     seen_local: Set[str] = set()
@@ -1274,11 +1280,26 @@ async def discover_us_suppliers(
         return bool(signals.get("verified_email") or signals.get("whatsapp_contact"))
 
     below_threshold = [s for s in suppliers if not _has_verified_contact(s)]
-    suppliers = [s for s in suppliers if _has_verified_contact(s)][:max_results]
+    qualified = [s for s in suppliers if _has_verified_contact(s)]
+    if not qualified and suppliers:
+        # Graceful fallback: strict verified-contact filter yielded nothing.
+        # Show the best-scoring closest matches instead, flagged as fallback.
+        qualified = sorted(
+            suppliers,
+            key=lambda s: (
+                1 if s.get("requirements_met") else 0,
+                int((s.get("responsiveness") or {}).get("score") or 0),
+            ),
+            reverse=True,
+        )[:max_results]
+        for s in qualified:
+            s["fallback"] = True
+    suppliers = qualified[:max_results]
 
     # Recompute counts after filtering
     total_found = len(suppliers)
     below_threshold_count = len(below_threshold)
+    used_fallback = any(bool(s.get("fallback")) for s in suppliers)
 
     # Persist returned domains so future clicks / sessions never repeat them
     record_seen_suppliers(user_id, suppliers, clean_cat)
@@ -1292,7 +1313,13 @@ async def discover_us_suppliers(
         "total_found": total_found,
         "below_threshold_count": below_threshold_count,
         "required_signal": "verified_contact (email or WhatsApp)",
+        "used_fallback": used_fallback,
         "live_web_candidates": len(live_hits),
+        "filter_stats": {
+            "total_candidates": len(candidates),
+            "shown": total_found,
+            "excluded_no_verified_contact": below_threshold_count,
+        },
         "suppliers": suppliers,
         "fetched_at": utc_now_iso(),
     }
