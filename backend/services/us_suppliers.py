@@ -867,25 +867,23 @@ def build_supplier_outreach_email(
     """Generate a tailored eBay USA wholesale dropshipping & catalog request email."""
     clean_name = (company_name or "Wholesale Team").strip()
     cat_label = (category or "Home & Kitchen").strip()
-    subject = f"Wholesale Reseller & eBay USA Blind-Dropship Inquiry — {cat_label} Catalog Request"
+    subject = f"Wholesale Reseller / Dropship Inquiry - {cat_label} Catalog Request"
     body = (
         f"Hello {clean_name} Wholesale Team,\n\n"
-        f"I operate an established US e-commerce retail store (specializing in {cat_label} on eBay USA) "
+        f"I operate a US e-commerce retail store (specializing in {cat_label} on eBay USA) "
         f"and found your company via {website_url}.\n\n"
-        "We are looking to partner directly with reliable US-based distributors/suppliers (no middlemen) "
-        "and would love to apply for a wholesale / reseller account if you accept authorized online sellers. "
-        "Before completing our reseller application, could you please confirm:\n\n"
-        "1. Do you allow direct wholesale dropshipping to US customers with strict BLIND / PLAIN PACKAGING "
-        "(zero supplier logos, flyers, or wholesale invoices inside the box)?\n"
-        "2. Do orders ship from a US domestic warehouse within 24 hours (1 business day) with valid carrier tracking?\n"
+        "We are looking to partner directly with reliable US-based distributors/suppliers (no middlemen). "
+        "Could you please confirm:\n\n"
+        "1. Do you offer a $0 monthly membership / $0 monthly subscription / $0 seller membership fee "
+        "(pay-per-order only, no monthly plan required)?\n"
+        "2. Do you support wholesale dropshipping to US customers, and can you confirm your packaging/tracking terms?\n"
         "3. Could you share your current wholesale product catalog (CSV / XLSX / Excel feed with SKU, UPC/GTIN, "
         "Product Title, Wholesale Unit Cost, Weight/Shipping, and Stock Qty)?\n"
         "4. What are your requirements to open a trade account (Resale Certificate / EIN / Minimum Order)?\n\n"
-        "Thank you — once reviewed, we will match eligible SKUs for active eBay demand and follow up immediately.\n\n"
+        "Thank you - once reviewed, we will match eligible SKUs for active eBay demand and follow up.\n\n"
         f"Best regards,\n{sender_name}"
     )
     return {"subject": subject, "body": body}
-
 
 async def inspect_supplier_website(
     url: str,
@@ -977,7 +975,7 @@ async def inspect_supplier_website(
         else (curated_match["dispatch_hint"] if curated_match else "Verify 24h dispatch in outreach email")
     )
     blind_label = (
-        "Confirmed blind / plain packaging cues on site"
+        "Plain-packaging cues found on site (informational only)"
         if signals["blind_shipping_confirmed"]
         else (curated_match["blind_hint"] if curated_match else "Confirm plain/blind packaging in email")
     )
@@ -1323,7 +1321,7 @@ def save_supplier_record(user_id: str, payload: Dict[str, Any]) -> Dict[str, Any
                     str(payload.get("contact_url") or "")[:300],
                     str(payload.get("wholesale_url") or "")[:300],
                     str(payload.get("dispatch_speed") or "Verify via email")[:160],
-                    str(payload.get("blind_shipping") or "Confirm blind shipping")[:160],
+                    str(payload.get("blind_shipping") or "Confirm packaging terms")[:160],
                     str(payload.get("dropship_friendly") or "Verify wholesale terms")[:160],
                     str(payload.get("shipping_notes") or "")[:240],
                     str(payload.get("catalog_formats") or "CSV / XLSX")[:120],
@@ -1357,7 +1355,7 @@ def save_supplier_record(user_id: str, payload: Dict[str, Any]) -> Dict[str, Any
                     str(payload.get("contact_url") or "")[:300],
                     str(payload.get("wholesale_url") or "")[:300],
                     str(payload.get("dispatch_speed") or "Verify via email")[:160],
-                    str(payload.get("blind_shipping") or "Confirm blind shipping")[:160],
+                    str(payload.get("blind_shipping") or "Confirm packaging terms")[:160],
                     str(payload.get("dropship_friendly") or "Verify wholesale terms")[:160],
                     str(payload.get("shipping_notes") or "")[:240],
                     str(payload.get("catalog_formats") or "CSV / XLSX")[:120],
