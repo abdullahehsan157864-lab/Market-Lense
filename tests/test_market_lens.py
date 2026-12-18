@@ -1009,7 +1009,7 @@ class TestMarketLensSuite(unittest.TestCase):
         self.assertEqual(domains, ["alphawholesale.com", "betawholesale.com"])  # high-score first, weak filtered
         self.assertEqual(data["total_found"], 2)
         self.assertEqual(data["below_threshold_count"], 1)
-        self.assertEqual(data["min_responsiveness_score"], 35)
+        self.assertEqual(data["required_signal"], "verified_contact (email or WhatsApp)")
         self.assertGreater(data["suppliers"][0]["responsiveness"]["score"], data["suppliers"][1]["responsiveness"]["score"])
         self.assertTrue(data["suppliers"][0]["responsiveness"]["signals"]["public_catalog_link"])
 

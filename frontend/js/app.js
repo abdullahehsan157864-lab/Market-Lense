@@ -726,7 +726,7 @@ const crCat = $("cr-category");
       if (res.pool_exhausted || !state.supplierDiscovered.length) {
         if (!res.pool_exhausted && (res.below_threshold_count || 0) > 0) {
           notice.className = "alert-banner warn";
-          notice.textContent = `Found ${res.below_threshold_count} supplier(s) but none passed the 24h-responsiveness filter (need a verified contact and/or public catalog signals). Try another category, or click "Find New US Suppliers" again for the next best matches.`;
+          notice.textContent = `Found ${res.below_threshold_count} supplier(s) but none have a verified contact (email or WhatsApp), so they cannot be contacted by email. Try another category, or click "Find New US Suppliers" again for the next best matches.`;
         } else {
           notice.className = "alert-banner warn";
           notice.textContent = `All unseen $0/mo US suppliers in "${res.category}" have already been shown. Click "Reset Seen Suppliers" to view them again or choose another category.`;

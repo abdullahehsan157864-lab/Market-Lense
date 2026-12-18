@@ -1269,12 +1269,12 @@ async def discover_us_suppliers(
     for sup in suppliers:
         sup.pop("_rank_idx", None)
         sup.pop("_rand_tie", None)
-    below_threshold = [
-        s for s in suppliers if int((s.get("responsiveness") or {}).get("score") or 0) < MIN_RESPONSIVENESS_SCORE
-    ]
-    suppliers = [
-        s for s in suppliers if int((s.get("responsiveness") or {}).get("score") or 0) >= MIN_RESPONSIVENESS_SCORE
-    ][:max_results]
+    def _has_verified_contact(sup: Dict[str, Any]) -> bool:
+        signals = ((sup.get("responsiveness") or {}).get("signals") or {})
+        return bool(signals.get("verified_email") or signals.get("whatsapp_contact"))
+
+    below_threshold = [s for s in suppliers if not _has_verified_contact(s)]
+    suppliers = [s for s in suppliers if _has_verified_contact(s)][:max_results]
 
     # Recompute counts after filtering
     total_found = len(suppliers)
@@ -1291,7 +1291,7 @@ async def discover_us_suppliers(
         "seen_count": len(skip_domains) + total_found,
         "total_found": total_found,
         "below_threshold_count": below_threshold_count,
-        "min_responsiveness_score": MIN_RESPONSIVENESS_SCORE,
+        "required_signal": "verified_contact (email or WhatsApp)",
         "live_web_candidates": len(live_hits),
         "suppliers": suppliers,
         "fetched_at": utc_now_iso(),
