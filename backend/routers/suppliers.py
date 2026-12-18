@@ -1,7 +1,7 @@
 """
 Market Lens — Supplier Intelligence API Router
 Provides:
-1. US Supplier Finder (discover verified US blind-shipping dropship suppliers, excluding middlemen)
+1. US Supplier Finder (discover US dropship suppliers; only $0/month membership/pay-per-order eligibility enforced)
 2. Supplier Link Inspector & Outreach Email Builder
 3. Saved US Suppliers Database (persistent bookmarks & email tracking)
 4. Supplier Catalog Analyzer (CSV/XLSX/Paste up to 100,000 SKUs -> Live eBay Demand,
@@ -48,10 +48,9 @@ class SupplierDiscoverRequest(BaseModel):
     category: str = Field(default="Home & Kitchen")
     keyword: Optional[str] = Field(default=None)
     exclude_domains: List[str] = Field(default_factory=list)
-    require_blind_shipping: bool = Field(default=True)
-    require_fast_24h: bool = Field(default=True)
     free_account_only: bool = Field(default=True)
     max_results: int = Field(default=8, ge=1, le=15)
+    skip: int = Field(default=0, ge=0)
 
 
 class SupplierInspectRequest(BaseModel):
@@ -100,19 +99,19 @@ async def discover_suppliers_endpoint(
         category=req.category,
         keyword=req.keyword,
         exclude_domains={d.lower().strip() for d in req.exclude_domains if d},
-        require_blind_shipping=req.require_blind_shipping,
-        require_fast_24h=req.require_fast_24h,
         free_account_only=req.free_account_only,
         max_results=req.max_results,
+        skip=req.skip,
     )
 
 
 @router.delete("/history")
 def reset_supplier_seen_history_endpoint(
+    category: Optional[str] = Query(default=None),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    cleared = clear_user_seen_suppliers(current_user["id"])
-    return {"status": "cleared", "cleared_count": cleared}
+    cleared = clear_user_seen_suppliers(current_user["id"], category=category)
+    return {"status": "cleared", "cleared_count": cleared, "category": category}
 
 
 @router.post("/inspect")

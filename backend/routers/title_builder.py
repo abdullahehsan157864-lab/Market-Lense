@@ -1,5 +1,5 @@
-"""
-Market Lens — Intelligent eBay Title Builder Router
+﻿"""
+Market Lens â€” Intelligent eBay Title Builder Router
 """
 import json
 import uuid
@@ -64,6 +64,15 @@ async def analyze_title(
         corpus_titles=corpus_titles,
         data_source_label=" + ".join(source_parts),
         max_variations=req.max_variations,
+        primary_keyword=(req.primary_keyword or "").strip(),
+        secondary_keywords=req.secondary_keywords or [],
+        brand=(req.brand or "").strip(),
+        product_type=(req.product_type or "").strip(),
+        key_features=req.key_features or [],
+        material=(req.material or "").strip(),
+        size=(req.size or "").strip(),
+        color=(req.color or "").strip(),
+        target_buyer=(req.target_buyer or "").strip(),
     )
     if api_notice:
         result["api_notice"] = api_notice
@@ -90,3 +99,4 @@ async def analyze_title(
         )
 
     return result
+

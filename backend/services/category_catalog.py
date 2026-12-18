@@ -198,7 +198,6 @@ def get_seeds_for_selection(
     subcategory_id: Optional[str] = None,
 ) -> List[Tuple[str, str]]:
     """
-    Return curated (seed_query, category_id) pairs for 100 Winning Products
     matching the selected Category and/or Subcategory (or all categories when empty).
     """
     seeds: List[Tuple[str, str]] = []

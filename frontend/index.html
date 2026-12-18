@@ -1,9 +1,9 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Market Lens — Commercial eBay USA Seller Analytics</title>
+  <title>Market Lens â€” Commercial eBay USA Seller Analytics</title>
   <link rel="icon" type="image/svg+xml" href="/static/assets/logo.svg" />
   <link rel="stylesheet" href="/static/css/styles.css?v=20261206b" />
 </head>
@@ -34,7 +34,7 @@
     <main class="landing-container">
       <section class="landing-hero-center">
         <span class="badge info">eBay USA Seller Analytics &bull; All Categories Supported</span>
-        <h2>Find 30-Day Winning Products &amp; Spy on Top Competitor Stores</h2>
+        <h2>eBay Product Research &amp; Competitor Store Intelligence</h2>
         <p class="lead">
           Research profitable eBay USA products across any Category &amp; Subcategory, track competitor store listings and 7/15/30/90-day velocity, filter out Private Label brands, and calculate real 2026 net profit in seconds.
         </p>
@@ -45,7 +45,7 @@
         <div class="landing-stats-strip">
           <div class="landing-stat-box"><strong>12+ Verticals</strong><span>Category &rarr; Subcategory</span></div>
           <div class="landing-stat-box"><strong>7 / 15 / 30 / 90d</strong><span>Competitor Velocity</span></div>
-          <div class="landing-stat-box"><strong>&ge; 15 Sales (30d)</strong><span>Winning Filter</span></div>
+          
           <div class="landing-stat-box"><strong>Zero Repeats</strong><span>Auto-Excludes Saved</span></div>
         </div>
       </section>
@@ -61,7 +61,6 @@
             <p>Enter any seller username or eBay store URL to inspect active inventory, 7d/15d/30d/90d performance, lifetime sold counts, and top-selling items sorted first.</p>
           </div>
           <div class="landing-feature-card">
-            <h4>&#9733; 100 Winning Products Engine</h4>
             <p>Select Category &rarr; Subcategory, enforce &ge;15 sales in the last 30 days, auto-exclude Private Label listings, and discover fresh unseen items every run.</p>
           </div>
           <div class="landing-feature-card">
@@ -78,7 +77,6 @@
           </div>
           <div class="landing-feature-card">
             <h4>&#128274; Private Saved Shortlist &amp; History</h4>
-            <p>Every saved item and research session stays isolated to your account and automatically stays out of future Winning runs.</p>
           </div>
         </div>
       </section>
@@ -97,7 +95,6 @@
           <div class="landing-step-card">
             <div class="step-num">2</div>
             <h4>Pick Category or Seller Store</h4>
-            <p class="meta-text">Choose a Category &amp; Subcategory for Winning Products or scan any competitor seller&apos;s username.</p>
           </div>
           <div class="landing-step-card">
             <div class="step-num">3</div>
@@ -139,7 +136,7 @@
         </div>
         <div class="form-group">
           <label for="login-password">Password</label>
-          <input id="login-password" type="password" required placeholder="••••••••" autocomplete="current-password" />
+          <input id="login-password" type="password" required placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢" autocomplete="current-password" />
         </div>
         <button type="submit" class="btn btn-primary btn-full">Sign In to Dashboard</button>
       </form>
@@ -185,6 +182,9 @@
         <button class="nav-item" data-section="product-research">
           <span class="nav-icon">&#128269;</span><span>Product Research</span>
         </button>
+        <button class="nav-item" data-section="product-hunter">
+          <span class="nav-icon">&#127942;</span><span>Product Hunter</span>
+        </button>
         <button class="nav-item" data-section="competitor-research">
           <span class="nav-icon">&#127978;</span><span>Competitor Research</span>
         </button>
@@ -194,9 +194,7 @@
         <button class="nav-item" data-section="profit-calculator">
           <span class="nav-icon">&#36;</span><span>Profit Calculator</span>
         </button>
-        <button class="nav-item nav-featured" data-section="winning-products">
-          <span class="nav-icon">&#9733;</span><span>100 Winning Products</span>
-        </button>
+
         <button class="nav-item nav-featured" data-section="supplier-intelligence">
           <span class="nav-icon">&#128666;</span><span>Supplier Intelligence</span>
         </button>
@@ -250,9 +248,6 @@
               <div id="kpi-searches-limit" class="kpi-sub">Limit: 15/day</div>
             </div>
             <div class="kpi-card">
-              <div class="kpi-label">100 Winning Runs Today</div>
-              <div id="kpi-winning" class="kpi-value">0</div>
-              <div id="kpi-winning-limit" class="kpi-sub">Limit: 2/day</div>
             </div>
             <div class="kpi-card">
               <div class="kpi-label">Unique Products Discovered</div>
@@ -280,7 +275,6 @@
                 <span class="badge info">EBAY_US Home &amp; Kitchen</span>
               </div>
               <div class="quick-actions">
-                <button class="btn btn-primary" data-jump="winning-products">Launch 100 Winning Products</button>
                 <button class="btn btn-secondary" data-jump="competitor-research">Analyze Competitor Store</button>
                 <button class="btn btn-secondary" data-jump="product-research">Run Keyword Product Research</button>
                 <button class="btn btn-secondary" data-jump="title-builder">Optimize an eBay Title</button>
@@ -354,7 +348,7 @@
           <div id="pr-results-wrap" class="hidden">
             <div id="pr-sold-windows-banner" class="alert-banner hidden" style="margin-bottom:14px;"></div>
             <div class="kpi-grid compact">
-              <div class="kpi-card"><div class="kpi-label">Active Listings</div><div id="pr-stat-active" class="kpi-value">0</div></div>
+              <div class="kpi-card"><div class="kpi-label">Live Active Listings (Search Total)</div><div id="pr-stat-active" class="kpi-value">0</div></div>
               <div class="kpi-card"><div class="kpi-label">Average Price</div><div id="pr-stat-avg" class="kpi-value">$0.00</div></div>
               <div class="kpi-card"><div class="kpi-label">Competition</div><div id="pr-stat-comp" class="kpi-value">-</div></div>
               <div class="kpi-card"><div class="kpi-label">Avg Opportunity</div><div id="pr-stat-opp" class="kpi-value">0</div></div>
@@ -394,6 +388,161 @@
           <div id="pr-empty" class="empty-state card">
             <h3>Start Your Home &amp; Kitchen Product Research</h3>
             <p>Enter any Home &amp; Kitchen product keyword or title above to pull live active listings, competition metrics, seller data, and opportunity scores directly from official eBay APIs.</p>
+          </div>
+        </section>
+
+        <!-- 2A. PRODUCT HUNTER -->
+        <section id="sec-product-hunter" class="module-section">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Product Hunter — eBay Listing Search</h3>
+                <div class="meta-text">Search live eBay listings by keyword or category ID, optionally narrowed to a competitor seller. Official eBay Browse API only.</div>
+              </div>
+              <span class="badge info">US / UK / AU / DE / CA</span>
+            </div>
+            <form id="ph-form" class="research-controls">
+              <div class="form-group grow-2">
+                <label for="ph-query">Product Name / Keyword (optional)</label>
+                <input id="ph-query" type="text" placeholder="Optional — leave blank to hunt a whole category" />
+              </div>
+              <div class="form-group">
+                <label for="ph-category">Category ID</label>
+                <input id="ph-category" type="text" inputmode="numeric" placeholder="e.g., 58058 Electronics" />
+              </div>
+              <div class="form-group">
+                <label for="ph-seller">Competitor Seller Username (optional)</label>
+                <input id="ph-seller" type="text" placeholder="e.g., anker_official" />
+              </div>
+              <div class="form-group">
+                <label for="ph-marketplace">Marketplace</label>
+                <select id="ph-marketplace">
+                  <option value="US">eBay US (USD)</option>
+                  <option value="UK">eBay UK (GBP)</option>
+                  <option value="AU">eBay AU (AUD)</option>
+                  <option value="DE">eBay DE (EUR)</option>
+                  <option value="CA">eBay CA (CAD)</option>
+                </select>
+              </div>
+              <div class="form-group narrow">
+                <label for="ph-min-price">Min Price</label>
+                <input id="ph-min-price" type="number" step="0.01" min="0" placeholder="0" />
+              </div>
+              <div class="form-group narrow">
+                <label for="ph-max-price">Max Price</label>
+                <input id="ph-max-price" type="number" step="0.01" min="0" placeholder="Any" />
+              </div>
+              <div class="form-group">
+                <label for="ph-condition">Condition</label>
+                <select id="ph-condition">
+                  <option value="ALL">All Conditions</option>
+                  <option value="NEW">New</option>
+                  <option value="USED">Used</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="ph-limit">Result Count</label>
+                <select id="ph-limit">
+                  <option value="50">50 listings</option>
+                  <option value="200">200 listings</option>
+                </select>
+              </div>
+              <div class="form-group narrow">
+                <label for="ph-min-sold">Min Sold (30d)</label>
+                <input id="ph-min-sold" type="number" min="0" placeholder="Any" />
+              </div>
+              <div class="form-group align-end">
+                <button id="btn-ph-search" type="submit" class="btn btn-primary">Hunt Products</button>
+              </div>
+            </form>
+            <p class="meta-text" style="margin-top:10px;">Enter a <strong>Category ID</strong> and Product Hunter finds winning products by itself — it pages through eBay until your Result Count is filled with listings that truly belong to that category. A <strong>Winning</strong> product has <strong>15+ sold in the last 30 days</strong>; results are scored on demand + competition (fewer competing listings is better) and sorted best-first. <strong>Sold (30d)</strong> is labeled <strong>Real</strong> when it comes from eBay Marketplace Insights, <strong>Est.</strong> when it comes from the third-party sold-history source, and <strong>n/a</strong> when no source has data. “Total sold on this listing” is the all-time lifetime figure — NOT last-30-days sales.</p>
+          </div>
+
+          <div id="ph-error" class="alert-banner error hidden"></div>
+          <div id="ph-loading" class="loading-box hidden">
+            <div class="spinner"></div>
+            <span>Hunting live eBay listings and sold quantities...</span>
+          </div>
+
+          <div id="ph-results-wrap" class="hidden">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 id="ph-results-title">Hunted Listings</h3>
+                  <div id="ph-results-meta" class="meta-text"></div>
+                </div>
+                <div class="btn-row">
+                  <button id="btn-ph-csv" class="btn btn-secondary btn-sm" type="button">Download CSV</button>
+                </div>
+              </div>
+              <div class="meta-text" style="margin-bottom:8px;">Click any column heading to sort. Use “Min Sold” above to filter.</div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th class="ph-sortable" data-ph-sort="title">Product &#8597;</th>
+                      <th class="ph-sortable" data-ph-sort="price">Price &#8597;</th>
+                      <th class="ph-sortable" data-ph-sort="shipping_cost">Shipping &#8597;</th>
+                      <th class="ph-sortable" data-ph-sort="total_price">Total Price &#8597;</th>
+                      <th class="ph-sortable" data-ph-sort="sold_qty">Total sold on this listing &#8597;</th>
+                      <th class="ph-sortable" data-ph-sort="sold_30d">Sold last 30 days &#8597;</th>
+                      <th class="ph-sortable" data-ph-sort="competition_listings">Competing listings &#8597;</th>
+                      <th class="ph-sortable" data-ph-sort="hunter_score">Score &#8597;</th>
+                      <th class="ph-sortable" data-ph-sort="seller_name">Seller &#8597;</th>
+                      <th class="ph-sortable" data-ph-sort="condition">Condition &#8597;</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ph-table-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div id="ph-empty" class="empty-state card">
+            <h3>Start Hunting</h3>
+            <p>Enter a keyword or category ID above. Add a competitor seller username to hunt inside one store, then save finds to your personal watchlist.</p>
+          </div>
+
+          <div id="ph-draft-wrap" class="card hidden">
+            <div class="card-header">
+              <h3>Draft Preview</h3>
+              <span class="badge warn">DRAFT — Not Published</span>
+            </div>
+            <div class="prod-cell">
+              <img id="ph-draft-image" class="prod-thumb" src="" alt="" onerror="this.style.visibility='hidden'" />
+              <div>
+                <div id="ph-draft-title" style="font-weight:600;"></div>
+                <div class="meta-text" id="ph-draft-price"></div>
+              </div>
+            </div>
+            <p class="meta-text" style="margin-top:10px;">Pre-filled with title, image and price only. Review and publish manually in eBay Seller Hub — Market Lens never lists automatically.</p>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>My Watchlist</h3>
+                <div class="meta-text">Your private saved listings with notes. Only you can see this list.</div>
+              </div>
+              <button id="btn-ph-refresh-watchlist" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Product</th>
+                    <th>Price</th>
+                    <th>Total sold on this listing</th>
+                    <th>Seller</th>
+                    <th>Notes</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="ph-watchlist-body"></tbody>
+              </table>
+            </div>
+            <div id="ph-watchlist-empty" class="empty-inline">No watchlist items yet. Click “Watchlist” on any hunted listing to save it here.</div>
           </div>
         </section>
 
@@ -513,30 +662,74 @@
           </div>
         </section>
 
-        <!-- 3. TITLE BUILDER -->
+                <!-- 3. TITLE BUILDER -->
         <section id="sec-title-builder" class="module-section">
           <div class="grid-2">
             <div class="card">
               <div class="card-header">
-                <h3>eBay SEO Title Analyzer &amp; Builder</h3>
-                <span class="badge info">Max 80 Characters</span>
+                <div>
+                  <h3>eBay SEO Title Analyzer &amp; Builder</h3>
+                  <span class="badge info">Max 80 Characters • Customizable</span>
+                </div>
               </div>
               <form id="tb-form">
                 <div class="form-group">
                   <label for="tb-seed">Product Title or Core Keywords</label>
-                  <input id="tb-seed" type="text" required placeholder="e.g., WOW HOT! Silicone Air Fryer Liners Reusable Basket Nonstick FREE SHIPPING" />
+                  <input id="tb-seed" type="text" required placeholder="e.g., Silicone Air Fryer Liners Reusable Basket Nonstick 8 Inch" />
                   <div class="char-meter">
                     <span>Current Length: <strong id="tb-char-count">0</strong> / 80 chars</span>
                     <span id="tb-char-status" class="badge ok">Within Limit</span>
                   </div>
                 </div>
+                <div class="form-row-inline">
+                  <div class="form-group" style="flex:1;min-width:220px;">
+                    <label for="tb-primary">Primary Keyword (highest priority)</label>
+                    <input id="tb-primary" type="text" placeholder="e.g., silicone air fryer liners" />
+                  </div>
+                  <div class="form-group" style="flex:1;min-width:220px;">
+                    <label for="tb-product-type">Product Type</label>
+                    <input id="tb-product-type" type="text" placeholder="e.g., basket liners" />
+                  </div>
+                </div>
+                <div class="form-row-inline">
+                  <div class="form-group" style="flex:1;min-width:220px;">
+                    <label for="tb-secondary">Secondary Keywords (comma separated)</label>
+                    <input id="tb-secondary" type="text" placeholder="e.g., reusable, heat resistant, nonstick" />
+                  </div>
+                  <div class="form-group" style="flex:1;min-width:220px;">
+                    <label for="tb-features">Important Features (comma separated)</label>
+                    <input id="tb-features" type="text" placeholder="e.g., dishwasher safe, BPA free" />
+                  </div>
+                </div>
+                <div class="form-row-inline">
+                  <div class="form-group" style="flex:1;min-width:140px;">
+                    <label for="tb-brand">Brand (only if real)</label>
+                    <input id="tb-brand" type="text" placeholder="Optional" />
+                  </div>
+                  <div class="form-group" style="flex:1;min-width:140px;">
+                    <label for="tb-material">Material</label>
+                    <input id="tb-material" type="text" placeholder="e.g., silicone" />
+                  </div>
+                  <div class="form-group" style="flex:1;min-width:120px;">
+                    <label for="tb-size">Size</label>
+                    <input id="tb-size" type="text" placeholder="e.g., 8 inch" />
+                  </div>
+                  <div class="form-group" style="flex:1;min-width:120px;">
+                    <label for="tb-color">Color</label>
+                    <input id="tb-color" type="text" placeholder="e.g., black" />
+                  </div>
+                </div>
                 <div class="form-group">
-                  <label for="tb-refs">Optional Competitor eBay Titles (one per line — analyzed alongside live eBay API)</label>
-                  <textarea id="tb-refs" rows="5" placeholder="Paste real eBay Home & Kitchen competitor titles here (optional if eBay API is connected)..."></textarea>
+                  <label for="tb-buyer-intent">Target Buyer / Search Intent (optional)</label>
+                  <input id="tb-buyer-intent" type="text" placeholder="e.g., for Ninja air fryer, home kitchen baking" />
+                </div>
+                <div class="form-group">
+                  <label for="tb-refs">Optional Competitor eBay Titles (one per line â€” analyzed alongside live eBay API)</label>
+                  <textarea id="tb-refs" rows="5" placeholder="Paste real eBay competitor titles here (optional if eBay API is connected)..."></textarea>
                 </div>
                 <div class="form-row-inline">
                   <label class="checkbox-label">
-                    <input id="tb-live" type="checkbox" checked /> Pull live eBay Home &amp; Kitchen titles when API is configured
+                    <input id="tb-live" type="checkbox" checked /> Pull live eBay titles when API is configured
                   </label>
                   <button id="btn-tb-run" type="submit" class="btn btn-primary">Generate SEO Titles</button>
                 </div>
@@ -570,8 +763,7 @@
             <div id="tb-suggestions-list" class="suggestions-list"></div>
           </div>
         </section>
-
-        <!-- 4. PROFIT CALCULATOR -->
+<!-- 4. PROFIT CALCULATOR -->
         <section id="sec-profit-calculator" class="module-section">
           <div class="grid-2">
             <div class="card">
@@ -604,7 +796,7 @@
                   <input id="pc-fvf" type="number" step="0.05" min="0" max="50" value="13.6" />
                 </div>
                 <div class="form-group">
-                  <label for="pc-order-fee">Per-Order Fee ($ — blank = auto $0.30/$0.40)</label>
+                  <label for="pc-order-fee">Per-Order Fee ($ â€” blank = auto $0.30/$0.40)</label>
                   <input id="pc-order-fee" type="number" step="0.01" min="0" placeholder="Auto ($0.40)" />
                 </div>
                 <div class="form-group">
@@ -665,99 +857,13 @@
           </div>
         </section>
 
-        <!-- 5. 100 WINNING PRODUCTS -->
-        <section id="sec-winning-products" class="module-section">
-          <div class="card">
-            <div class="winning-hero" style="background:none;padding:0;border:none;box-shadow:none;">
-              <div>
-                <span class="badge info">Automated Discovery &bull; eBay USA All Categories</span>
-                <h3>100 Winning Products Engine</h3>
-                <p>Select your Category and Subcategory, exclude Private Label items, and target proven products with &ge;50 sales (strictly separating last-30-days <code>lastSoldDate</code> sales from Browse <code>getItem</code> lifetime sold counts). Previously viewed and saved products are automatically excluded on every new search.</p>
-              </div>
-              <div class="winning-hero-actions">
-                <button id="btn-winning-search" class="btn btn-primary btn-lg" type="button">&#9733; Search 100 Winning Products</button>
-                <button id="btn-winning-reset" class="btn btn-ghost btn-sm" type="button">Reset Seen History</button>
-              </div>
-            </div>
-
-            <div class="wp-controls-card">
-              <div class="form-group">
-                <label for="wp-category">Category</label>
-                <select id="wp-category">
-                  <option value="11700">Home &amp; Garden (Home &amp; Kitchen)</option>
-                </select>
-              </div>
-              <div class="form-group">
-                <label for="wp-subcategory">Subcategory</label>
-                <select id="wp-subcategory">
-                  <option value="all">All Subcategories</option>
-                </select>
-              </div>
-              <div class="form-group" style="flex:0 1 160px;">
-                <label for="wp-min-sales">Min Proven Sales</label>
-                <input id="wp-min-sales" type="number" min="1" max="500" value="50" />
-              </div>
-              <div class="form-group" style="justify-content:center;flex:1 1 220px;">
-                <label class="checkbox-label">
-                  <input id="wp-exclude-pl" type="checkbox" checked /> Exclude Private Label Listings
-                </label>
-                <label class="checkbox-label">
-                  <input id="wp-strict-30d" type="checkbox" /> Strict Last-30-Days Only (Insights API)
-                </label>
-              </div>
-            </div>
-          </div>
-
-          <div id="wp-past-runs-wrap" class="card hidden">
-            <div class="form-row-inline">
-              <div>
-                <strong>Saved Discovery Runs</strong>
-                <span class="meta-text">Reload any of your previous 100 Winning Products runs</span>
-              </div>
-              <div class="btn-row">
-                <select id="wp-past-runs-select" class="select-inline"></select>
-                <button id="btn-wp-load-run" class="btn btn-secondary btn-sm" type="button">Load Run</button>
-              </div>
-            </div>
-          </div>
-
-          <div id="wp-progress-card" class="card hidden">
-            <div class="progress-header">
-              <strong id="wp-progress-msg">Starting discovery...</strong>
-              <span id="wp-progress-pct">0%</span>
-            </div>
-            <div class="progress-track">
-              <div id="wp-progress-bar" class="progress-fill" style="width: 0%"></div>
-            </div>
-          </div>
-
-          <div id="wp-notice" class="alert-banner hidden"></div>
-
-          <div id="wp-results-meta-bar" class="results-toolbar hidden">
-            <div id="wp-freshness" class="meta-text"></div>
-            <div class="btn-row">
-              <button id="btn-wp-export-csv" class="btn btn-secondary btn-sm" type="button">Export CSV</button>
-              <button id="btn-wp-export-xlsx" class="btn btn-secondary btn-sm" type="button">Export Excel</button>
-            </div>
-          </div>
-
-          <div id="wp-grid" class="winning-grid"></div>
-
-          <div id="wp-pagination" class="pagination-bar hidden">
-            <button id="btn-wp-prev" class="btn btn-secondary btn-sm" type="button">&larr; Previous</button>
-            <span id="wp-page-info">Page 1 of 1</span>
-            <button id="btn-wp-next" class="btn btn-secondary btn-sm" type="button">Next &rarr;</button>
-          </div>
-        </section>
-
-        <!-- 5B. SUPPLIER INTELLIGENCE (3-PART US SUPPLIER & 100K CATALOG SUITE) -->
-        <section id="sec-supplier-intelligence" class="module-section">
+<section id="sec-supplier-intelligence" class="module-section">
           <div class="card">
             <div class="winning-hero" style="background:none;padding:0;border:none;box-shadow:none;">
               <div>
                 <span class="badge info">US Direct Sourcing &bull; Official eBay USA API Sync</span>
                 <h3>Supplier Intelligence &amp; 100k Catalog Analyzer</h3>
-                <p>3-Step Workflow: <strong>1) Find US Dropship Suppliers</strong> (plain/blind shipping, fast US dispatch, zero middlemen) &rarr; <strong>2) Inspect Link &amp; Send Email</strong> &rarr; <strong>3) Upload Catalog (up to 100,000 SKUs)</strong> to rank Low-Competition, High-Demand, Profitable eBay winners with optimal listing prices.</p>
+                <p>3-Step Workflow: <strong>1) Find US Dropship Suppliers</strong> ($0 monthly membership/subscription/seller fee, pay-per-order only, no middlemen) &rarr; <strong>2) Inspect Link &amp; Send Email</strong> &rarr; <strong>3) Upload Catalog (up to 100,000 SKUs)</strong> to rank Low-Competition, High-Demand, Profitable eBay winners with optimal listing prices.</p>
               </div>
             </div>
             <div class="btn-row" style="margin-top:14px;flex-wrap:wrap;">
@@ -797,9 +903,8 @@
                   <input id="si-find-keyword" type="text" placeholder="e.g. cookware, smart home, dog beds" />
                 </div>
                 <div class="form-group" style="justify-content:center;">
-                  <label class="checkbox-label"><input id="si-find-free" type="checkbox" checked /> Free Account Only ($0/mo, Pay Per Order)</label>
-                  <label class="checkbox-label"><input id="si-find-blind" type="checkbox" checked /> Require Blind / Plain Shipping</label>
-                  <label class="checkbox-label"><input id="si-find-24h" type="checkbox" checked /> Prioritize 24h / Fast US Warehouse</label>
+                  <label class="checkbox-label"><input id="si-find-free" type="checkbox" checked /> $0 Monthly Membership Only (No Subscription / Pay-Per-Order)</label>
+                  <span style="font-size:0.75rem;color:var(--muted);line-height:1.35;">Only eligibility rule: $0 monthly membership/subscription/seller fee. No shipping-speed, blind-shipping, catalog, or response-time requirements.</span>
                 </div>
                 <div class="form-group align-end" style="gap:8px;">
                   <button id="btn-si-find" class="btn btn-primary" type="submit">&#128269; Find New US Suppliers</button>
@@ -809,6 +914,9 @@
               <div id="si-finder-notice" class="alert-banner hidden" style="margin-top:12px;"></div>
             </div>
             <div id="si-finder-grid" class="winning-grid" style="grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));"></div>
+            <div style="margin-top:10px;">
+              <button id="btn-si-load-more" class="btn btn-secondary btn-sm hidden" type="button">Load More Suppliers</button>
+            </div>
           </div>
 
           <!-- PART 2: SUPPLIER LINK INSPECTOR & EMAIL -->
@@ -1037,7 +1145,7 @@
                       <th>Supplier</th>
                       <th>Category</th>
                       <th>Email / Contact</th>
-                      <th>Blind / Fast Dispatch</th>
+                      <th>Shipping / Notes</th>
                       <th>Status</th>
                       <th>Actions</th>
                     </tr>
@@ -1050,6 +1158,8 @@
         </section>
 
         <!-- 6. RESEARCH HISTORY -->
+
+                <!-- 6. RESEARCH HISTORY -->
         <section id="sec-research-history" class="module-section">
           <div class="card">
             <div class="card-header">
@@ -1078,18 +1188,18 @@
         <section id="sec-saved-products" class="module-section">
           <div class="card">
             <div class="card-header">
-              <h3>Saved Home &amp; Kitchen Products</h3>
+              <h3>Saved Products</h3>
               <div class="btn-row">
                 <button id="btn-saved-export-csv" class="btn btn-secondary btn-sm" type="button">Export CSV</button>
                 <button id="btn-saved-export-xlsx" class="btn btn-secondary btn-sm" type="button">Export Excel</button>
                 <button id="btn-refresh-saved" class="btn btn-secondary btn-sm" type="button">Refresh</button>
               </div>
             </div>
-            <div id="saved-grid" class="winning-grid"></div>
+            <div id="saved-grid" class="product-grid"></div>
           </div>
         </section>
 
-        <!-- 8. SETTINGS (Tool Preferences Only — Server API Credentials Locked) -->
+        <!-- 8. SETTINGS (Tool Preferences Only â€” Server API Credentials Locked) -->
         <section id="sec-settings" class="module-section">
           <div class="grid-2">
             <div class="card">
@@ -1129,15 +1239,13 @@
               <div class="breakdown-list" style="margin-bottom:16px;">
                 <div class="breakdown-item"><span>Target Marketplace</span><strong>eBay United States (USD)</strong></div>
                 <div class="breakdown-item"><span>Category Coverage</span><strong>All Categories &amp; Subcategories</strong></div>
-                <div class="breakdown-item"><span>Winning Sales Benchmark</span><strong>&ge; 15 Verified Sales (Last 30 Days)</strong></div>
+                <div class="breakdown-item"><span>Sales Data Policy</span><strong>&ge; 15 Verified Sales (Last 30 Days)</strong></div>
                 <div class="breakdown-item"><span>Private Label Protection</span><strong>Enabled by Default</strong></div>
                 <div class="breakdown-item"><span>Duplicate &amp; Saved Exclusion</span><strong>Always Active Across Runs</strong></div>
               </div>
               <p class="meta-text" style="margin-bottom:12px;">
-                Clear your personal Winning Products seen-history cache if you ever want previously displayed products to appear in future searches again.
               </p>
               <div class="btn-row">
-                <button id="btn-settings-reset-history" class="btn btn-secondary btn-sm" type="button">Reset Winning Seen History</button>
                 <button class="btn btn-ghost btn-sm" type="button" data-jump="account">Manage Plan &amp; Password</button>
               </div>
             </div>
@@ -1199,8 +1307,11 @@
     </div>
   </div>
 
-  <script src="/static/js/api.js?v=20261207g"></script>
-  <script src="/static/js/charts.js?v=20261207g"></script>
-  <script src="/static/js/app.js?v=20261207g"></script>
+  <script src="/static/js/api.js?v=20261218ph"></script>
+  <script src="/static/js/charts.js?v=20261218ph"></script>
+  <script src="/static/js/app.js?v=20261218ph"></script>
 </body>
 </html>
+
+
+

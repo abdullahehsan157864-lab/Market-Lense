@@ -129,13 +129,6 @@ def get_dashboard_overview(current_user: Dict[str, Any] = Depends(get_current_us
         total_sessions = conn.execute(
             "SELECT COUNT(*) AS cnt FROM research_sessions WHERE user_id = ?", (uid,)
         ).fetchone()["cnt"]
-        total_winning_runs = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM winning_discovery_runs WHERE user_id = ?", (uid,)
-        ).fetchone()["cnt"]
-        unique_discovered = conn.execute(
-            "SELECT COUNT(DISTINCT ebay_item_id) AS cnt FROM winning_discovery_history WHERE user_id = ?",
-            (uid,),
-        ).fetchone()["cnt"]
         recent_sessions = rows_to_dicts(
             conn.execute(
                 """
@@ -169,8 +162,6 @@ def get_dashboard_overview(current_user: Dict[str, Any] = Depends(get_current_us
         "daily_usage": usage,
         "totals": {
             "research_sessions": total_sessions,
-            "winning_runs": total_winning_runs,
-            "unique_products_discovered": unique_discovered,
             "saved_products": usage["saved_products_total"],
         },
         "module_activity": module_counts,

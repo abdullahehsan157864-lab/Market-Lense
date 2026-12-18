@@ -5,7 +5,7 @@ with exact sold dates (`soldAt`) across 7, 15, 30, 60, and 90 day windows.
 
 Default Actor: `caffein.dev~ebay-sold-listings` (override via APIFY_EBAY_ACTOR_ID).
 Also exposes `search_third_party_sold_items()` so Competitor Research, Product Research,
-and Winning Products share a single unified fallback path (Apify -> RapidAPI).
+as a unified fallback path (Apify -> RapidAPI).
 """
 import json
 import time
@@ -270,7 +270,6 @@ async def search_third_party_sold_items(
     category_id: Optional[str] = None,
     seller_username: Optional[str] = None,
     max_results: int = 100,
-    for_winning_run: bool = False,
     item_urls: Optional[List[str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """
@@ -301,8 +300,6 @@ async def search_third_party_sold_items(
 
     rapid_svc = RapidApiSoldService()
     if rapid_svc.is_configured:
-        if for_winning_run and not rapid_svc.cfg.get("allow_winning_runs"):
-            return {"items": [], "error": " | ".join(errors)} if errors else None
         try:
             res = await rapid_svc.search_sold_items(
                 query=query,

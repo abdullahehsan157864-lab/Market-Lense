@@ -1,5 +1,5 @@
-"""
-Market Lens — Real-Time eBay USA Profit Calculator (2026 Fee Schedule)
+﻿"""
+Market Lens â€” Real-Time eBay USA Profit Calculator (2026 Fee Schedule)
 Supports:
 - Tiered eBay Final Value Fee (13.6% up to $7,500 or 12.7% up to $2,500 with Store; 2.35% above)
 - Per-order fixed fee ($0.30 <= $10.00, $0.40 > $10.00, or custom override)
@@ -85,22 +85,42 @@ def calculate_ebay_profit(
     profit_margin_pct = (net_profit / gross_revenue * 100.0) if gross_revenue > 0 else 0.0
     roi_pct = (net_profit / total_product_cost * 100.0) if total_product_cost > 0 else 0.0
 
-    # Exact break-even selling price (where net_profit == 0)
-    # gross_revenue = P + buyer_paid_shipping
-    # fee_base = (P + buyer_paid_shipping) * (1 + tax_rate)
-    # Variable fee ratio on gross_revenue = (1 + tax_rate) * (fvf + intl + ad) + pay_pct
-    tax_mult = 1.0 + (buyer_sales_tax_percent / 100.0)
-    intl_rate = (DEFAULT_EBAY_FEE_CONFIG["international_fee_percent"] / 100.0) if international_fee_enabled else 0.0
-    var_rate_on_gross = (
-        tax_mult * ((effective_fvf_rate / 100.0) + intl_rate + (advertising_percent / 100.0))
-        + (payment_processing_percent / 100.0)
-    )
-    fixed_costs = total_product_cost + fixed_order_fee + payment_fixed_fee + additional_expenses
-    if var_rate_on_gross < 0.99:
-        breakeven_gross = fixed_costs / (1.0 - var_rate_on_gross)
-        breakeven_selling_price = max(0.0, breakeven_gross - buyer_paid_shipping)
-    else:
+    # Exact break-even selling price (where net_profit == 0), solved numerically to handle
+    # the  per-order-fee threshold and tiered FVF without approximation.
+    def _net_for_price(p: float) -> float:
+        gr = p + buyer_paid_shipping
+        fb = gr * (1.0 + (buyer_sales_tax_percent / 100.0))
+        if per_order_fee is not None:
+            fof = per_order_fee
+        else:
+            fof = (
+                DEFAULT_EBAY_FEE_CONFIG["per_order_fee_under_10"]
+                if fb <= 10.0
+                else DEFAULT_EBAY_FEE_CONFIG["per_order_fee_over_10"]
+            )
+        fvf = _compute_tiered_fvf(fb, effective_fvf_rate, store_subscriber)
+        intl = fb * ((DEFAULT_EBAY_FEE_CONFIG["international_fee_percent"] / 100.0) if international_fee_enabled else 0.0)
+        pay = (gr * (payment_processing_percent / 100.0)) + payment_fixed_fee
+        ad = fb * (advertising_percent / 100.0)
+        total_exp = (supplier_cost + shipping_cost) + (fvf + fof + intl + pay + ad + additional_expenses)
+        return gr - total_exp
+
+    lo, hi = 0.0, max(1.0, (supplier_cost + shipping_cost + additional_expenses) * 10.0 + 100.0)
+    # Expand upper bound if still not profitable (high-fee edge cases).
+    for _ in range(8):
+        if _net_for_price(hi) >= 0:
+            break
+        hi *= 2
+    if _net_for_price(hi) < 0:
         breakeven_selling_price = 0.0
+    else:
+        for _ in range(80):
+            mid = (lo + hi) / 2.0
+            if _net_for_price(mid) >= 0:
+                hi = mid
+            else:
+                lo = mid
+        breakeven_selling_price = max(0.0, round(hi, 4))
 
     return {
         "inputs": {
@@ -136,3 +156,4 @@ def calculate_ebay_profit(
         "is_profitable": net_profit > 0,
         "provenance": "Calculated Estimate (eBay USA 2026 configurable fee formula)",
     }
+

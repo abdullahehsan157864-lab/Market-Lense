@@ -1,5 +1,5 @@
-"""
-Market Lens — Database Layer
+﻿"""
+Market Lens â€” Database Layer
 Supports SQLite (WAL mode, foreign keys enabled) for zero-config local execution,
 and PostgreSQL via DATABASE_URL (postgresql://...) for cloud/Docker deployment.
 """
@@ -227,33 +227,22 @@ CREATE TABLE IF NOT EXISTS saved_products (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS winning_discovery_runs (
+
+CREATE TABLE IF NOT EXISTS product_hunter_watchlist (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'queued',
-    progress_percent INTEGER NOT NULL DEFAULT 0,
-    progress_message TEXT NOT NULL DEFAULT 'Initializing...',
-    target_count INTEGER NOT NULL DEFAULT 100,
-    qualifying_count INTEGER NOT NULL DEFAULT 0,
-    min_verified_sales_30d INTEGER NOT NULL DEFAULT 15,
-    verified_sales_available INTEGER NOT NULL DEFAULT 0,
-    data_source TEXT NOT NULL DEFAULT 'eBay Browse API',
-    error_message TEXT,
-    results_json TEXT NOT NULL DEFAULT '[]',
-    created_at TEXT NOT NULL,
-    completed_at TEXT,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS winning_discovery_history (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id TEXT NOT NULL,
-    run_id TEXT NOT NULL,
     ebay_item_id TEXT NOT NULL,
-    displayed_at TEXT NOT NULL,
-    UNIQUE(user_id, run_id, ebay_item_id),
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-    FOREIGN KEY (run_id) REFERENCES winning_discovery_runs(id) ON DELETE CASCADE
+    title TEXT NOT NULL,
+    image_url TEXT,
+    item_url TEXT,
+    price REAL,
+    currency TEXT,
+    seller TEXT,
+    sold_qty INTEGER,
+    notes TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    UNIQUE(user_id, ebay_item_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS api_usage_logs (
@@ -388,8 +377,6 @@ CREATE TABLE IF NOT EXISTS supplier_catalog_items (
 
 CREATE INDEX IF NOT EXISTS idx_research_user_created ON research_sessions(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_saved_user_created ON saved_products(user_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_winning_runs_user ON winning_discovery_runs(user_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_winning_history_user_item ON winning_discovery_history(user_id, ebay_item_id);
 CREATE INDEX IF NOT EXISTS idx_api_usage_user_date ON api_usage_logs(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ebay_deletion_processed ON ebay_deletion_logs(processed_at DESC);
 CREATE INDEX IF NOT EXISTS idx_item_snapshots_item_time ON item_sales_snapshots(ebay_item_id, captured_at DESC);
@@ -398,6 +385,7 @@ CREATE INDEX IF NOT EXISTS idx_supplier_seen_user ON supplier_seen_history(user_
 CREATE INDEX IF NOT EXISTS idx_supplier_runs_user ON supplier_catalog_runs(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_supplier_items_rank ON supplier_catalog_items(run_id, rank_score DESC, row_index ASC);
 CREATE INDEX IF NOT EXISTS idx_supplier_items_status ON supplier_catalog_items(run_id, analyzed_status, rank_score DESC);
+CREATE INDEX IF NOT EXISTS idx_hunter_watchlist_user ON product_hunter_watchlist(user_id, created_at DESC);
 """
 
 
@@ -520,6 +508,22 @@ def init_db(db_path: Optional[str] = None) -> None:
         CREATE INDEX IF NOT EXISTS idx_supplier_runs_user ON supplier_catalog_runs(user_id, created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_supplier_items_rank ON supplier_catalog_items(run_id, rank_score DESC, row_index ASC);
         CREATE INDEX IF NOT EXISTS idx_supplier_items_status ON supplier_catalog_items(run_id, analyzed_status, rank_score DESC);
+        CREATE TABLE IF NOT EXISTS product_hunter_watchlist (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            ebay_item_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            image_url TEXT,
+            item_url TEXT,
+            price DOUBLE PRECISION,
+            currency TEXT,
+            seller TEXT,
+            sold_qty INTEGER,
+            notes TEXT DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            UNIQUE(user_id, ebay_item_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_hunter_watchlist_user ON product_hunter_watchlist(user_id, created_at DESC);
         """
         with db_session(db_path) as conn:
             if pg_sql.strip():
@@ -559,3 +563,4 @@ def row_to_dict(row: Optional[Any]) -> Optional[Dict[str, Any]]:
 
 def rows_to_dicts(rows: List[Any]) -> List[Dict[str, Any]]:
     return [dict(r) for r in rows]
+

@@ -16,6 +16,8 @@ import json
 import re
 import socket
 import uuid
+import random
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import parse_qs, quote_plus, unquote, urljoin, urlparse
 
@@ -710,6 +712,152 @@ def _detect_policy_signals(combined_text: str) -> Dict[str, Any]:
     }
 
 
+# --- Finder responsiveness signals (likely to send a catalog within 24 hours) ---
+MIN_RESPONSIVENESS_SCORE = 35
+
+
+def _extract_whatsapp_number(combined_html: str, combined_text: str) -> str:
+    """Extract a WhatsApp number from wa.me / api.whatsapp.com links or 'WhatsApp: <number>' text."""
+    for pat in (
+        r"wa\.me/(\d{7,15})",
+        r"api\.whatsapp\.com/send\?phone=(\d{7,15})",
+        r"whatsapp\.com/send\?phone=(\d{7,15})",
+    ):
+        m = re.search(pat, combined_html, flags=re.IGNORECASE)
+        if m:
+            return m.group(1)
+    m = re.search(r"whatsapp[^0-9+]{0,30}(\+?\d[\d\s().-]{6,}\d)", combined_text, flags=re.IGNORECASE)
+    if m:
+        digits = re.sub(r"\D", "", m.group(1))
+        if len(digits) >= 10:
+            return digits
+    return ""
+
+
+def _extract_catalog_links(base_url: str, base_domain: str, raw_html: str) -> List[str]:
+    """Public catalog / price-list / downloadable feed links on the supplier's own domain."""
+    links: List[str] = []
+    seen: Set[str] = set()
+    for href in re.findall(r'href=["\']([^"\'#]+)["\']', raw_html, flags=re.IGNORECASE):
+        full = urljoin(base_url, html.unescape(href.strip()))
+        if _normalize_domain(full) != base_domain or full in seen:
+            continue
+        low = full.lower()
+        is_file = low.endswith((".csv", ".xlsx", ".xls")) or (
+            low.endswith(".pdf")
+            and any(k in low for k in ("catalog", "price", "pricelist", "price-list"))
+        )
+        is_page = any(
+            k in low
+            for k in ("catalog", "price-list", "pricelist", "price_list", "wholesale-catalog", "download")
+        )
+        if is_file or is_page:
+            seen.add(full)
+            links.append(full)
+    return links[:3]
+
+
+def _count_listing_links(base_url: str, base_domain: str, raw_html: str) -> int:
+    """Count same-domain product/listing page links (active-listings signal)."""
+    seen: Set[str] = set()
+    count = 0
+    for href in re.findall(r'href=["\']([^"\'#]+)["\']', raw_html, flags=re.IGNORECASE):
+        full = urljoin(base_url, html.unescape(href.strip()))
+        if _normalize_domain(full) != base_domain or full in seen:
+            continue
+        low = full.lower()
+        if any(
+            k in low
+            for k in ("/product", "/products", "/shop", "/store", "/collection", "/collections", "/item", "/sku", "/catalog")
+        ):
+            seen.add(full)
+            count += 1
+    return count
+
+
+def _detect_responsiveness_signals(combined_text: str) -> Dict[str, Any]:
+    """Recent-activity cues (current year / new-arrivals copy) and stated response-time hints."""
+    low = combined_text.lower()
+    recent = (str(datetime.now().year) in combined_text) or any(
+        k in low for k in ("new arrivals", "just added", "recently added", "new products", "latest products")
+    )
+    hint = ""
+    m = re.search(
+        r"(replies|reply|responds|respond|response)[^.;]{0,40}within\s+(\d{1,3})\s*(hours?|hrs?|business days?)",
+        low,
+    )
+    if m:
+        hint = f"{m.group(1)} within {m.group(2)} {m.group(3)}"
+    return {"recent_activity_confirmed": recent, "response_time_hint": hint}
+
+
+def supplier_meets_requirements(supplier: Dict[str, Any]) -> bool:
+    """
+    Only mandatory eligibility:  monthly membership/subscription/seller fee (pay-per-order only).
+    No other requirements are enforced.
+    """
+    domain = str(supplier.get("domain") or _normalize_domain(supplier.get("website_url") or "")).lower().strip()
+    return not _is_paid_membership_domain(domain)
+
+
+def compute_responsiveness(supplier: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Responsiveness Score (0-100) for the Supplier Finder only.
+    Heaviest weight on a verified contact email and a public catalog/price-list link.
+    Unreachable sites are capped below the finder threshold. Missing fields score 0 for that signal.
+    """
+    sig = supplier.get("signals") or {}
+    emails = supplier.get("emails") or []
+    verified_email = bool(supplier.get("primary_email") or (emails and emails[0]))
+    public_catalog = bool(
+        supplier.get("catalog_url")
+        or sig.get("public_catalog_link_confirmed")
+        or sig.get("catalog_feed_confirmed")
+    )
+    whatsapp = bool(supplier.get("whatsapp_number") or sig.get("whatsapp_confirmed"))
+    try:
+        listing_count = int(supplier.get("listing_links_count") or 0)
+    except (TypeError, ValueError):
+        listing_count = 0
+    active_listings = bool(sig.get("active_listings_confirmed")) or listing_count >= 3
+    recent_activity = bool(sig.get("recent_activity_confirmed"))
+    fast_response = bool(sig.get("fast_dispatch_confirmed") or sig.get("response_time_hint"))
+
+    score = (
+        (25 if verified_email else 0)
+        + (25 if public_catalog else 0)
+        + (10 if whatsapp else 0)
+        + (10 if active_listings else 0)
+        + (10 if recent_activity else 0)
+        + (10 if fast_response else 0)
+        + (5 if sig.get("dropship_program_confirmed") else 0)
+        + (5 if sig.get("us_warehouse_confirmed") else 0)
+    )
+    if supplier.get("reachable") is False:
+        score = min(score, 30)
+
+    if score >= 70:
+        label = "High - likely 24h catalog reply"
+    elif score >= 50:
+        label = "Medium"
+    elif score >= MIN_RESPONSIVENESS_SCORE:
+        label = "Low"
+    else:
+        label = "Unlikely to reply fast"
+    return {
+        "score": score,
+        "label": label,
+        "signals": {
+            "verified_email": verified_email,
+            "whatsapp_contact": whatsapp,
+            "public_catalog_link": public_catalog,
+            "active_listings": active_listings,
+            "recent_activity": recent_activity,
+            "fast_response_or_dispatch": fast_response,
+        },
+    }
+
+
 def build_supplier_outreach_email(
     company_name: str,
     website_url: str,
@@ -809,6 +957,14 @@ async def inspect_supplier_website(
     emails = _extract_emails(combined_html)
     phones = _extract_phones(combined_text)
     signals = _detect_policy_signals(combined_text)
+    # Finder responsiveness signals (additive; email draft section unchanged)
+    whatsapp_number = _extract_whatsapp_number(combined_html, combined_text)
+    catalog_links = _extract_catalog_links(clean_url, domain, combined_html)
+    listing_links_count = _count_listing_links(clean_url, domain, combined_html)
+    signals.update(_detect_responsiveness_signals(combined_text))
+    signals["whatsapp_confirmed"] = bool(whatsapp_number)
+    signals["public_catalog_link_confirmed"] = bool(catalog_links)
+    signals["active_listings_confirmed"] = listing_links_count >= 3
     company_name = title.split("|")[0].split("–")[0].split("-")[0].strip() if title else domain
 
     # Fallback check against curated verified pool if homepage blocked/JS-only
@@ -865,6 +1021,21 @@ async def inspect_supplier_website(
         "emails": emails,
         "primary_email": to_email,
         "phones": phones,
+        "whatsapp_number": whatsapp_number,
+        "catalog_url": catalog_links[0] if catalog_links else "",
+        "catalog_links": catalog_links,
+        "listing_links_count": listing_links_count,
+        "responsiveness": compute_responsiveness(
+            {
+                "primary_email": to_email,
+                "emails": emails,
+                "signals": signals,
+                "whatsapp_number": whatsapp_number,
+                "catalog_url": catalog_links[0] if catalog_links else "",
+                "listing_links_count": listing_links_count,
+                "reachable": http_status == 200,
+            }
+        ),
         "contact_url": contact_links[0] if contact_links else clean_url,
         "wholesale_url": wholesale_links[0] if wholesale_links else "",
         "shipping_url": shipping_links[0] if shipping_links else "",
@@ -921,16 +1092,22 @@ async def _search_duckduckgo_suppliers(query: str, max_urls: int = 12) -> List[D
     return results
 
 
-def get_user_seen_supplier_domains(user_id: str) -> Set[str]:
+def get_user_seen_supplier_domains(user_id: str, category: Optional[str] = None) -> Set[str]:
     with db_session() as conn:
         saved_rows = conn.execute(
             "SELECT domain FROM saved_suppliers WHERE user_id = ?",
             (user_id,),
         ).fetchall()
-        seen_rows = conn.execute(
-            "SELECT domain FROM supplier_seen_history WHERE user_id = ?",
-            (user_id,),
-        ).fetchall()
+        if category is None:
+            seen_rows = conn.execute(
+                "SELECT domain FROM supplier_seen_history WHERE user_id = ?",
+                (user_id,),
+            ).fetchall()
+        else:
+            seen_rows = conn.execute(
+                "SELECT domain FROM supplier_seen_history WHERE user_id = ? AND (category = ? OR category = 'All')",
+                (user_id, (category or "All").strip()),
+            ).fetchall()
     domains = {str(r["domain"]).lower() for r in saved_rows if r["domain"]}
     domains.update(str(r["domain"]).lower() for r in seen_rows if r["domain"])
     return domains
@@ -955,12 +1132,18 @@ def record_seen_suppliers(user_id: str, suppliers: List[Dict[str, Any]], categor
             )
 
 
-def clear_user_seen_suppliers(user_id: str) -> int:
+def clear_user_seen_suppliers(user_id: str, category: Optional[str] = None) -> int:
     with db_session() as conn:
-        cur = conn.execute(
-            "DELETE FROM supplier_seen_history WHERE user_id = ?",
-            (user_id,),
-        )
+        if category:
+            cur = conn.execute(
+                "DELETE FROM supplier_seen_history WHERE user_id = ? AND (category = ? OR category = 'All')",
+                (user_id, (category or "All").strip()),
+            )
+        else:
+            cur = conn.execute(
+                "DELETE FROM supplier_seen_history WHERE user_id = ?",
+                (user_id,),
+            )
     return cur.rowcount or 0
 
 
@@ -969,20 +1152,22 @@ async def discover_us_suppliers(
     category: str = "Home & Kitchen",
     keyword: Optional[str] = None,
     exclude_domains: Optional[Set[str]] = None,
-    require_blind_shipping: bool = True,
-    require_fast_24h: bool = True,
     free_account_only: bool = True,
     max_results: int = 8,
+    skip: int = 0,
 ) -> Dict[str, Any]:
     """
-    Find fresh US wholesale dropship-friendly suppliers (rotating unseen domains per run),
-    excluding middlemen and paid membership directories, persisting seen domains per user,
-    and inspecting live websites to return verified contact & policy cues.
+    Find fresh US wholesale dropship-friendly suppliers (rotating unseen domains per run).
+    ONLY mandatory filter: $0 monthly membership / $0 monthly subscription / $0 seller
+    membership fee (pay-per-order only). No other requirements (no 24h shipping, no blind
+    shipping, no plain packaging, no catalog mandate, no response-time restriction).
     """
+    # Mandatory eligibility rule for Supplier Deals module reset.
+    free_account_only = True
     clean_cat = (category or "Home & Kitchen").strip()
     clean_kw = (keyword or "").strip()
     skip_domains = {d.lower().strip() for d in (exclude_domains or set()) if d}
-    skip_domains.update(get_user_seen_supplier_domains(user_id))
+    skip_domains.update(get_user_seen_supplier_domains(user_id, clean_cat))
 
     candidates: List[Dict[str, str]] = []
     seen_local: Set[str] = set()
@@ -991,15 +1176,11 @@ async def discover_us_suppliers(
     niche_term = clean_kw or clean_cat
     terms = [f'"{niche_term}"', "USA wholesale dropship supplier"]
     if free_account_only:
-        terms.append('("free account" OR "no monthly fee" OR "reseller account")')
-    if require_blind_shipping:
-        terms.append('("blind shipping" OR "plain packaging" OR "dropship program")')
-    if require_fast_24h:
-        terms.append('("24 hours" OR "same day" OR "US warehouse")')
+        terms.append('("free account" OR "no monthly fee" OR "no membership fee" OR "pay per order" OR "reseller account")')
     terms.append("-site:amazon.com -site:ebay.com -site:walmart.com -site:aliexpress.com -site:temu.com")
     ddg_query = " ".join(terms)
 
-    live_hits = await _search_duckduckgo_suppliers(ddg_query, max_urls=10)
+    live_hits = await _search_duckduckgo_suppliers(ddg_query, max_urls=500)
     for hit in live_hits:
         dom = hit["domain"]
         if dom in skip_domains or dom in seen_local:
@@ -1036,15 +1217,24 @@ async def discover_us_suppliers(
             reverse=True,
         )
 
+    # Rotate curated picks so different suppliers surface each search
+    random.shuffle(matching_curated)
+
     for item in matching_curated:
         dom = item["domain"]
         if dom not in seen_local:
             seen_local.add(dom)
             candidates.append({"url": item["website_url"], "domain": dom, "source": "US Direct Wholesaler ($0/mo)"})
 
-    # Strictly never repeat already-seen suppliers: if pool is exhausted, return empty cleanly
+    # Never repeat already-seen suppliers: if pool is exhausted, return empty cleanly
     pool_exhausted = len(candidates) == 0
-    selected = candidates[:max_results]
+    # Rotate candidate order on every run so each "Find New US Suppliers" click surfaces
+    # different unseen suppliers instead of the same ones repeatedly.
+    random.shuffle(candidates)
+    if skip > 0:
+        candidates = candidates[skip:]
+    inspect_cap = min(200, max(max_results * 4, max_results))
+    selected = candidates[:inspect_cap]
     sem = asyncio.Semaphore(5)
 
     async def _check_one(cand: Dict[str, str]) -> Optional[Dict[str, Any]]:
@@ -1053,6 +1243,7 @@ async def discover_us_suppliers(
                 info = await inspect_supplier_website(cand["url"], category=clean_cat)
                 if info.get("is_middleman_blocked"):
                     return None
+                # ONLY mandatory eligibility: $0 monthly membership / pay-per-order (no monthly subscription).
                 if free_account_only and _is_paid_membership_domain(info.get("domain", "")):
                     return None
                 info["discovery_source"] = cand["source"]
@@ -1063,17 +1254,18 @@ async def discover_us_suppliers(
     inspected_raw = await asyncio.gather(*[_check_one(c) for c in selected])
     suppliers: List[Dict[str, Any]] = [s for s in inspected_raw if s is not None]
 
-    # Rank reachable suppliers with verified emails & blind/US/dropship signals first
-    suppliers.sort(
-        key=lambda s: (
-            1 if s.get("reachable") else 0,
-            1 if s.get("primary_email") else 0,
-            sum(1 for v in (s.get("signals") or {}).values() if v),
-        ),
-        reverse=True,
-    )
+    # Attach responsiveness as non-blocking metadata (no gating). Shuffle for variety.
+    for sup in suppliers:
+        sup["responsiveness"] = compute_responsiveness(sup)
+        sup["requirements_met"] = supplier_meets_requirements(sup)
+        sup["_rand_tie"] = random.random()
+    suppliers.sort(key=lambda s: s.get("_rand_tie", 0), reverse=True)
+    for sup in suppliers:
+        sup.pop("_rand_tie", None)
 
-    # Persist returned domains so future clicks / sessions never repeat them
+    suppliers = suppliers[:max_results]
+
+    total_found = len(suppliers)
     record_seen_suppliers(user_id, suppliers, clean_cat)
 
     return {
@@ -1081,9 +1273,17 @@ async def discover_us_suppliers(
         "keyword": clean_kw,
         "free_account_only": free_account_only,
         "pool_exhausted": pool_exhausted,
-        "seen_count": len(skip_domains) + len(suppliers),
-        "total_found": len(suppliers),
+        "seen_count": len(skip_domains) + total_found,
+        "total_found": total_found,
+        "below_threshold_count": 0,
+        "required_signal": "zero_monthly_membership_pay_per_order_only",
+        "used_fallback": False,
         "live_web_candidates": len(live_hits),
+        "filter_stats": {
+            "total_candidates": len(candidates),
+            "shown": total_found,
+            "excluded_paid_membership_or_blocked": 0,
+        },
         "suppliers": suppliers,
         "fetched_at": utc_now_iso(),
     }

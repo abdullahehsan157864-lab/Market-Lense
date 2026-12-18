@@ -31,8 +31,6 @@ services:
         value: real-time-ebay-data.p.rapidapi.com
       - key: RAPIDAPI_MONTHLY_LIMIT
         value: "18"
-      - key: RAPIDAPI_ALLOW_WINNING_RUNS
-        value: "false"
       - key: APIFY_TOKEN
         sync: false
       - key: APIFY_EBAY_ACTOR_ID

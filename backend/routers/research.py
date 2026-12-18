@@ -1,9 +1,10 @@
 """
 Market Lens — Product Research, History, Saved Products & Export Router
-Strictly scoped to eBay USA -> Home & Kitchen.
+Supports eBay USA category-scoped research with real API data only (no fabricated sales).
 """
 import asyncio
 import json
+import statistics
 import uuid
 from typing import Any, Dict, List, Optional
 
@@ -22,7 +23,7 @@ from backend.config import (
 from backend.database import db_session, row_to_dict, rows_to_dicts, utc_now_iso
 from backend.models import ExportRequest, ProductSearchRequest, SaveProductRequest
 from backend.security import get_current_user
-from backend.services.analytics_engine import enrich_product_list
+from backend.services.analytics_engine import classify_competition, compute_opportunity_score, enrich_product_list
 from backend.services.apify_sold import ApifySoldService, search_third_party_sold_items
 from backend.services.category_catalog import get_category_tree_payload, resolve_category_label
 from backend.services.ebay_auth import EbayAuthError, EbayCredentialsMissingError, EbayOAuthManager
@@ -151,7 +152,7 @@ async def search_products(
         svc_detail = EbayMarketplaceService()
         has_sold = await svc_detail.enrich_items_details(
             browse_res["items"],
-            max_items=50,
+            max_items=100,
             user_id=current_user["id"],
         )
         if has_sold:
@@ -175,7 +176,6 @@ async def search_products(
             query=req.query.strip(),
             category_id=None if cat_id_clean.lower() in ("", "all") else cat_id_clean,
             max_results=200,
-            for_winning_run=False,
         )
         if (fb_res or {}).get("error"):
             historical_sold_error = (fb_res or {})["error"]
@@ -201,6 +201,13 @@ async def search_products(
                     p["sales_data_source"] = historical_sold_source
                     if isinstance(p.get("data_provenance"), dict):
                         p["data_provenance"]["verified_sales_30d"] = f"Live Sold Dates via {historical_sold_source}"
+                    # Revenue must follow the verified 30d count, not the pre-enrichment lifetime estimate.
+                    _price = float(p.get("price_usd") or 0.0)
+                    if _price > 0:
+                        _rev = round(_price * int(p["verified_sales_30d"]), 2)
+                        p["estimated_monthly_revenue"] = _rev
+                        p["total_sales_value_usd"] = _rev
+                        p["total_sales_value_provenance"] = "Calculated from verified 30-day sales count x current price (verified period)"
                 if eid in agg["by_item_last_sold"]:
                     p["last_sold_date"] = agg["by_item_last_sold"][eid]
 
@@ -209,6 +216,48 @@ async def search_products(
         exclude_private_label=False,
     )
     enriched["products"] = apply_sales_velocity_to_list(enriched["products"], record_snapshot=True)
+
+    # Per-product competition: title-scoped Browse totals instead of one shared query total.
+    # Each row gets its own competing-listings count, level, and recomputed opportunity score.
+    svc_comp = EbayMarketplaceService()
+    if enriched["products"] and svc_comp.auth.is_configured:
+        comp_sem = asyncio.Semaphore(8)
+
+        async def _enrich_competition(prod: Dict[str, Any]) -> None:
+            async with comp_sem:
+                core_title = " ".join(str(prod.get("title") or "").split()[:6])
+                if not core_title:
+                    return
+                try:
+                    cres = await svc_comp.search_browse(
+                        query=core_title,
+                        category_id=(prod.get("category_id") or None),
+                        limit=1,
+                        user_id=current_user["id"],
+                    )
+                    cnt = int(cres.get("total_marketplace_matches") or 0)
+                except Exception:
+                    return
+                prod["active_listings_count"] = cnt
+                prod["competition_listings"] = cnt
+                prod["competition_level"] = classify_competition(cnt)
+                opp = compute_opportunity_score(
+                    price_usd=float(prod.get("price_usd") or 0.0),
+                    active_listings=cnt,
+                    verified_sales_30d=prod.get("verified_sales_30d"),
+                    seller_feedback_percent=prod.get("seller_feedback_percent"),
+                    total_listing_sold_qty=prod.get("total_listing_sold_qty"),
+                )
+                prod["opportunity_score"] = opp["score"]
+                prod["opportunity_details"] = opp
+
+        await asyncio.gather(*[_enrich_competition(p) for p in enriched["products"]])
+        _scores = [float(p.get("opportunity_score") or 0) for p in enriched["products"]]
+        if _scores:
+            enriched["summary"]["average_opportunity_score"] = round(statistics.mean(_scores), 1)
+        _counts = [int(p.get("active_listings_count") or 0) for p in enriched["products"]]
+        if _counts:
+            enriched["summary"]["competition_level"] = classify_competition(int(statistics.median(_counts)))
 
     with db_session() as conn:
         # Upsert researched products
@@ -258,17 +307,19 @@ async def search_products(
                 ),
             )
 
+        scope_label = resolve_category_label(req.category_id, None) if req.category_id else "All eBay USA Categories"
         conn.execute(
             """
             INSERT INTO research_sessions
                 (id, user_id, module, query_text, marketplace_id, category_scope,
                  result_count, data_source, status, summary_json, results_json, created_at)
-            VALUES (?, ?, 'product_research', ?, 'EBAY_US', 'Home & Kitchen', ?, ?, 'completed', ?, ?, ?)
+            VALUES (?, ?, 'product_research', ?, 'EBAY_US', ?, ?, ?, 'completed', ?, ?, ?)
             """,
             (
                 session_id,
                 current_user["id"],
                 req.query.strip(),
+                scope_label,
                 len(enriched["products"]),
                 data_source,
                 json.dumps(enriched["summary"]),
@@ -281,7 +332,7 @@ async def search_products(
         "session_id": session_id,
         "query": req.query.strip(),
         "marketplace": "EBAY_US",
-        "category_scope": "Home & Kitchen",
+        "category_scope": scope_label,
         "data_source": data_source,
         "fetched_at": now,
         "excluded_non_home_kitchen": browse_res["excluded_non_home_kitchen"],

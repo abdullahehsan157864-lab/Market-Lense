@@ -9,3 +9,6 @@ data/
 venv/
 .pytest_cache/
 .DS_Store
+
+*.lnk
+.kilo/
