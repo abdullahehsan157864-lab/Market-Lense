@@ -35,7 +35,7 @@
     "title-builder": ["Title Builder", "SEO-optimized eBay titles grounded in marketplace research (max 80 chars)"],
     "profit-calculator": ["Profit Calculator", "Real-time eBay USA 2026 fee, margin, ROI & break-even calculator"],
 
-    "supplier-intelligence": ["Supplier Intelligence", "Find US blind-shipping suppliers, draft catalog emails & rank up to 100,000 SKUs by eBay demand & profit"],
+    "supplier-intelligence": ["Supplier Intelligence", "Find US $0/month pay-per-order suppliers, draft catalog emails & rank up to 100,000 SKUs by eBay demand & profit"],
     "research-history": ["Research History", "Your private, user-isolated research sessions"],
     "saved-products": ["Saved Products", "Your curated shortlist of researched products"],
     settings: ["Settings", "Theme, default fee schedule & research workspace options"],
@@ -712,8 +712,6 @@ const crCat = $("cr-category");
       const res = await MarketLensAPI.post("/api/suppliers/discover", {
         category: $("si-find-category").value,
         keyword: $("si-find-keyword").value.trim() || null,
-        require_blind_shipping: $("si-find-blind").checked,
-        require_fast_24h: $("si-find-24h").checked,
         free_account_only: $("si-find-free") ? $("si-find-free").checked : true,
         max_results: 8,
       });
@@ -725,16 +723,11 @@ const crCat = $("cr-category");
       });
 
       if (res.pool_exhausted || !state.supplierDiscovered.length) {
-        if (!res.pool_exhausted && (res.below_threshold_count || 0) > 0) {
-          notice.className = "alert-banner warn";
-          notice.textContent = `Found ${res.below_threshold_count} supplier(s) but none have a verified contact (email or WhatsApp), so they cannot be contacted by email. Try another category, or click "Find New US Suppliers" again for the next best matches.`;
-        } else {
-          notice.className = "alert-banner warn";
-          notice.textContent = `All unseen $0/mo US suppliers in "${res.category}" have already been shown. Click "Reset Seen Suppliers" to view them again or choose another category.`;
-        }
+        notice.className = "alert-banner warn";
+        notice.textContent = `All unseen $0/month (pay-per-order only) US suppliers in "${res.category}" have already been shown. Click "Reset Seen Suppliers" to view them again or choose another category.`;
       } else {
         notice.className = "alert-banner ok";
-        notice.textContent = `Discovered & live-checked ${res.total_found} fresh $0/mo US suppliers for ${res.category}, ranked by Responsiveness Score (most likely to send a catalog within 24 hours first; never repeats previously shown). Click "Inspect & Email" to request their catalog CSV/XLSX.`;
+        notice.textContent = `Discovered & live-checked ${res.total_found} fresh US suppliers for ${res.category} (filter: $0 monthly membership/subscription/seller fee, pay-per-order only; never repeats previously shown).`;
       }
       renderDiscoveredSuppliers(state.supplierDiscovered);
       if (loadMoreBtn) loadMoreBtn.classList.toggle("hidden", !(state.supplierDiscovered.length > 0 && !res.pool_exhausted));
@@ -760,8 +753,6 @@ const crCat = $("cr-category");
       const res = await MarketLensAPI.post("/api/suppliers/discover", {
         category: $("si-find-category").value,
         keyword: $("si-find-keyword").value.trim() || null,
-        require_blind_shipping: $("si-find-blind").checked,
-        require_fast_24h: $("si-find-24h").checked,
         free_account_only: $("si-find-free") ? $("si-find-free").checked : true,
         max_results: 8,
       });
@@ -825,7 +816,7 @@ const crCat = $("cr-category");
       const resp = s.responsiveness || {};
       const rs = resp.signals || {};
       const score = resp.score != null ? Number(resp.score) : null;
-      const scoreBadge = score == null ? "" : `<span class="badge ${score >= 70 ? "ok" : score >= 50 ? "info" : score >= 35 ? "warn" : "neutral"}">Responsiveness: ${score}/100${resp.label ? ` (${esc(resp.label)})` : ""}</span>`;
+      const scoreBadge = score == null ? "" : `<span class="badge ${score >= 70 ? "ok" : score >= 50 ? "info" : score >= 35 ? "warn" : "neutral"}">Response Signal: ${score}/100${resp.label ? ` (${esc(resp.label)})` : ""}</span>`;
       const mark = (on) => on ? '<span style="color:#10b981;">&#10003;</span>' : '<span class="meta-text">&#8212;</span>';
       return `
         <article class="card" style="display:flex;flex-direction:column;gap:10px;">
@@ -835,13 +826,12 @@ const crCat = $("cr-category");
               <a class="meta-text" href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.domain)} &nearr;</a>
             </div>
             <span class="badge ${s.reachable ? "ok" : "warn"}">${s.reachable ? "Live Verified" : "Check Link"}</span>
-            ${s.requirements_met ? '<span class="badge ok" title="Verified contact + public catalog + freshness/24h dispatch">Meets Requirements</span>' : ''}
-            ${s.fallback ? '<span class="badge warn" title="Fallback: no verified contact, closest match shown">Fallback</span>' : ''}
+            <span class="badge ok" title="$0 monthly membership/subscription/seller fee; pay-per-order only">$0/mo Pay-Per-Order</span>
           </div>
           <p class="meta-text" style="margin:0;">${esc(s.description || s.dropship_friendly || "US Wholesale Supplier")}</p>
           <div class="badge-row">
             <span class="badge ok">${esc(s.fee_model || "$0/mo Free Account")}</span>
-            <span class="badge ${sig.blind_shipping_confirmed ? "ok" : "neutral"}">${esc(s.blind_shipping || "Confirm blind box")}</span>
+            <span class="badge neutral">${esc(s.blind_shipping || "Packaging: confirm with supplier")}</span>
             <span class="badge ${sig.fast_dispatch_confirmed ? "ok" : "neutral"}">${esc(s.dispatch_speed || "Verify dispatch")}</span>
             <span class="badge info">${esc(s.signup_ease || s.discovery_source || "US Direct")}</span>
           </div>
@@ -855,7 +845,7 @@ const crCat = $("cr-category");
             ${mark(rs.public_catalog_link)} Public catalog / price-list link${s.catalog_url ? ` <a href="${esc(s.catalog_url)}" target="_blank" rel="noopener">Open &nearr;</a>` : ""}<br/>
             ${mark(rs.active_listings)} Active listings on website<br/>
             ${mark(rs.recent_activity)} Recent website activity<br/>
-            ${mark(rs.fast_response_or_dispatch)} Fast response / 24h dispatch${sig.response_time_hint ? ` <span class="meta-text">(${esc(sig.response_time_hint)})</span>` : ""}
+            ${mark(rs.fast_response_or_dispatch)} Fast response / dispatch signal${sig.response_time_hint ? ` <span class="meta-text">(${esc(sig.response_time_hint)})</span>` : ""}
           </div>
           <div class="btn-row" style="margin-top:auto;">
             <button class="btn btn-primary btn-sm" style="flex:1" data-si-inspect-idx="${idx}">Inspect &amp; Email &rarr;</button>
@@ -931,7 +921,7 @@ const crCat = $("cr-category");
     const sig = sup.signals || {};
     $("si-insp-details").innerHTML = `
       <div class="breakdown-item"><span>US Warehouse Signals</span><strong>${sig.us_warehouse_confirmed ? "Confirmed on Site" : "Verify via Email"}</strong></div>
-      <div class="breakdown-item"><span>Blind / Plain Packaging</span><strong>${esc(sup.blind_shipping || "-")}</strong></div>
+      <div class="breakdown-item"><span>Packaging / Shipping Note</span><strong>${esc(sup.blind_shipping || "-")}</strong></div>
       <div class="breakdown-item"><span>Dispatch Speed</span><strong>${esc(sup.dispatch_speed || "-")}</strong></div>
       <div class="breakdown-item"><span>Dropship Program</span><strong>${esc(sup.dropship_friendly || "-")}</strong></div>
       <div class="breakdown-item"><span>Catalog Feed Format</span><strong>${esc(sup.catalog_formats || "Request CSV/XLSX")}</strong></div>

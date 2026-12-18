@@ -793,18 +793,11 @@ def _detect_responsiveness_signals(combined_text: str) -> Dict[str, Any]:
 
 def supplier_meets_requirements(supplier: Dict[str, Any]) -> bool:
     """
-    A supplier 'meets requirements' only when it has a verified contact
-    (business email or WhatsApp), a public catalog/price-list link, and
-    a freshness/dispatch signal (recent activity or fast 24h dispatch).
-    Used purely to surface the best suppliers first in the Finder.
+    Only mandatory eligibility:  monthly membership/subscription/seller fee (pay-per-order only).
+    No other requirements are enforced.
     """
-    sig = supplier.get("signals") or {}
-    resp = compute_responsiveness(supplier)
-    rs = resp.get("signals") or {}
-    verified_contact = bool(rs.get("verified_email") or rs.get("whatsapp_contact"))
-    public_catalog = bool(rs.get("public_catalog_link"))
-    freshness_or_dispatch = bool(rs.get("recent_activity") or rs.get("fast_response_or_dispatch"))
-    return bool(verified_contact and public_catalog and freshness_or_dispatch)
+    domain = str(supplier.get("domain") or _normalize_domain(supplier.get("website_url") or "")).lower().strip()
+    return not _is_paid_membership_domain(domain)
 
 
 def compute_responsiveness(supplier: Dict[str, Any]) -> Dict[str, Any]:
@@ -1159,17 +1152,18 @@ async def discover_us_suppliers(
     category: str = "Home & Kitchen",
     keyword: Optional[str] = None,
     exclude_domains: Optional[Set[str]] = None,
-    require_blind_shipping: bool = True,
-    require_fast_24h: bool = True,
     free_account_only: bool = True,
     max_results: int = 8,
     skip: int = 0,
 ) -> Dict[str, Any]:
     """
-    Find fresh US wholesale dropship-friendly suppliers (rotating unseen domains per run),
-    excluding middlemen and paid membership directories, persisting seen domains per user,
-    and inspecting live websites to return verified contact & policy cues.
+    Find fresh US wholesale dropship-friendly suppliers (rotating unseen domains per run).
+    ONLY mandatory filter: $0 monthly membership / $0 monthly subscription / $0 seller
+    membership fee (pay-per-order only). No other requirements (no 24h shipping, no blind
+    shipping, no plain packaging, no catalog mandate, no response-time restriction).
     """
+    # Mandatory eligibility rule for Supplier Deals module reset.
+    free_account_only = True
     clean_cat = (category or "Home & Kitchen").strip()
     clean_kw = (keyword or "").strip()
     skip_domains = {d.lower().strip() for d in (exclude_domains or set()) if d}
@@ -1182,11 +1176,7 @@ async def discover_us_suppliers(
     niche_term = clean_kw or clean_cat
     terms = [f'"{niche_term}"', "USA wholesale dropship supplier"]
     if free_account_only:
-        terms.append('("free account" OR "no monthly fee" OR "reseller account")')
-    if require_blind_shipping:
-        terms.append('("blind shipping" OR "plain packaging" OR "dropship program")')
-    if require_fast_24h:
-        terms.append('("24 hours" OR "same day" OR "US warehouse")')
+        terms.append('("free account" OR "no monthly fee" OR "no membership fee" OR "pay per order" OR "reseller account")')
     terms.append("-site:amazon.com -site:ebay.com -site:walmart.com -site:aliexpress.com -site:temu.com")
     ddg_query = " ".join(terms)
 
@@ -1236,15 +1226,13 @@ async def discover_us_suppliers(
             seen_local.add(dom)
             candidates.append({"url": item["website_url"], "domain": dom, "source": "US Direct Wholesaler ($0/mo)"})
 
-    # Strictly never repeat already-seen suppliers: if pool is exhausted, return empty cleanly
+    # Never repeat already-seen suppliers: if pool is exhausted, return empty cleanly
     pool_exhausted = len(candidates) == 0
     # Rotate candidate order on every run so each "Find New US Suppliers" click surfaces
     # different unseen suppliers instead of the same ones repeatedly.
     random.shuffle(candidates)
     if skip > 0:
         candidates = candidates[skip:]
-    # Inspect a wider candidate set so the finder can surface suppliers that actually
-    # meet the requirements (verified contact + public catalog + freshness/24h dispatch).
     inspect_cap = min(200, max(max_results * 4, max_results))
     selected = candidates[:inspect_cap]
     sem = asyncio.Semaphore(5)
@@ -1255,6 +1243,7 @@ async def discover_us_suppliers(
                 info = await inspect_supplier_website(cand["url"], category=clean_cat)
                 if info.get("is_middleman_blocked"):
                     return None
+                # ONLY mandatory eligibility: $0 monthly membership / pay-per-order (no monthly subscription).
                 if free_account_only and _is_paid_membership_domain(info.get("domain", "")):
                     return None
                 info["discovery_source"] = cand["source"]
@@ -1265,52 +1254,18 @@ async def discover_us_suppliers(
     inspected_raw = await asyncio.gather(*[_check_one(c) for c in selected])
     suppliers: List[Dict[str, Any]] = [s for s in inspected_raw if s is not None]
 
-    # Attach Responsiveness Scores + requirements flag, rank requirement-meeting
-    # suppliers first (verified contact + public catalog + 24h signal), then by score.
-    # Add tiny random tiebreaker so equal-ranked suppliers rotate across searches.
-    for _idx, sup in enumerate(suppliers):
+    # Attach responsiveness as non-blocking metadata (no gating). Shuffle for variety.
+    for sup in suppliers:
         sup["responsiveness"] = compute_responsiveness(sup)
         sup["requirements_met"] = supplier_meets_requirements(sup)
-        sup["_rank_idx"] = _idx
         sup["_rand_tie"] = random.random()
-    suppliers.sort(
-        key=lambda s: (
-            1 if s.get("requirements_met") else 0,
-            int((s.get("responsiveness") or {}).get("score") or 0),
-            s.get("_rand_tie", 0),
-        ),
-        reverse=True,
-    )
+    suppliers.sort(key=lambda s: s.get("_rand_tie", 0), reverse=True)
     for sup in suppliers:
-        sup.pop("_rank_idx", None)
         sup.pop("_rand_tie", None)
-    def _has_verified_contact(sup: Dict[str, Any]) -> bool:
-        signals = ((sup.get("responsiveness") or {}).get("signals") or {})
-        return bool(signals.get("verified_email") or signals.get("whatsapp_contact"))
 
-    below_threshold = [s for s in suppliers if not _has_verified_contact(s)]
-    qualified = [s for s in suppliers if _has_verified_contact(s)]
-    if not qualified and suppliers:
-        # Graceful fallback: strict verified-contact filter yielded nothing.
-        # Show the best-scoring closest matches instead, flagged as fallback.
-        qualified = sorted(
-            suppliers,
-            key=lambda s: (
-                1 if s.get("requirements_met") else 0,
-                int((s.get("responsiveness") or {}).get("score") or 0),
-            ),
-            reverse=True,
-        )[:max_results]
-        for s in qualified:
-            s["fallback"] = True
-    suppliers = qualified[:max_results]
+    suppliers = suppliers[:max_results]
 
-    # Recompute counts after filtering
     total_found = len(suppliers)
-    below_threshold_count = len(below_threshold)
-    used_fallback = any(bool(s.get("fallback")) for s in suppliers)
-
-    # Persist returned domains so future clicks / sessions never repeat them
     record_seen_suppliers(user_id, suppliers, clean_cat)
 
     return {
@@ -1320,14 +1275,14 @@ async def discover_us_suppliers(
         "pool_exhausted": pool_exhausted,
         "seen_count": len(skip_domains) + total_found,
         "total_found": total_found,
-        "below_threshold_count": below_threshold_count,
-        "required_signal": "verified_contact (email or WhatsApp)",
-        "used_fallback": used_fallback,
+        "below_threshold_count": 0,
+        "required_signal": "zero_monthly_membership_pay_per_order_only",
+        "used_fallback": False,
         "live_web_candidates": len(live_hits),
         "filter_stats": {
             "total_candidates": len(candidates),
             "shown": total_found,
-            "excluded_no_verified_contact": below_threshold_count,
+            "excluded_paid_membership_or_blocked": 0,
         },
         "suppliers": suppliers,
         "fetched_at": utc_now_iso(),

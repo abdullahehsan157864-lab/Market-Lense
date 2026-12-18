@@ -924,7 +924,7 @@ class TestMarketLensSuite(unittest.TestCase):
 
         from backend.services.us_suppliers import compute_responsiveness
 
-        # Unit: empty supplier scores 0; unreachable sites are capped below the finder threshold
+        # Responsiveness is metadata only (not a blocking filter)
         self.assertEqual(compute_responsiveness({})["score"], 0)
         capped = compute_responsiveness({
             "reachable": False,
@@ -956,6 +956,7 @@ class TestMarketLensSuite(unittest.TestCase):
                 {"url": "https://alphawholesale.com", "domain": "alphawholesale.com", "title": "Alpha"},
                 {"url": "https://betawholesale.com", "domain": "betawholesale.com", "title": "Beta"},
                 {"url": "https://gammawholesale.com", "domain": "gammawholesale.com", "title": "Gamma"},
+                {"url": "https://www.doba.com", "domain": "doba.com", "title": "Paid"},
             ]
 
         async def _fake_inspect(url: str, category: str = "Home & Kitchen", sender_name: str = "Seller"):
@@ -990,7 +991,9 @@ class TestMarketLensSuite(unittest.TestCase):
                     "primary_email": "sales@betawholesale.com",
                     "signals": {"fast_dispatch_confirmed": True, "us_warehouse_confirmed": True},
                 })
-            else:  # gamma: unreachable, no contact signals -> filtered out
+            elif dom == "doba.com":
+                base.update({"reachable": True, "primary_email": "sales@doba.com"})
+            else:  # gamma: unreachable/no contact still eligible if not paid membership
                 base.update({"reachable": False, "http_status": None})
             return base
 
@@ -1001,17 +1004,20 @@ class TestMarketLensSuite(unittest.TestCase):
             r = self.client.post(
                 "/api/suppliers/discover",
                 headers=headers,
-                json={"category": "Zzz No Match Category", "free_account_only": True, "max_results": 3},
+                json={"category": "Zzz No Match Category", "free_account_only": True, "max_results": 10},
             )
         self.assertEqual(r.status_code, 200, r.text)
         data = r.json()
         domains = [s["domain"] for s in data["suppliers"]]
-        self.assertEqual(domains, ["alphawholesale.com", "betawholesale.com"])  # high-score first, weak filtered
-        self.assertEqual(data["total_found"], 2)
-        self.assertEqual(data["below_threshold_count"], 1)
-        self.assertEqual(data["required_signal"], "verified_contact (email or WhatsApp)")
-        self.assertGreater(data["suppliers"][0]["responsiveness"]["score"], data["suppliers"][1]["responsiveness"]["score"])
-        self.assertTrue(data["suppliers"][0]["responsiveness"]["signals"]["public_catalog_link"])
+        # Only $0 monthly membership/pay-per-order eligibility enforced: paid-membership domain excluded;
+        # others are not blocked by missing contact/catalog/dispatch/blind-shipping signals.
+        self.assertIn("alphawholesale.com", domains)
+        self.assertIn("betawholesale.com", domains)
+        self.assertIn("gammawholesale.com", domains)
+        self.assertNotIn("doba.com", domains)
+        self.assertEqual(data["below_threshold_count"], 0)
+        self.assertFalse(data["used_fallback"])
+        self.assertEqual(data["required_signal"], "zero_monthly_membership_pay_per_order_only")
 
 
     def test_24_product_hunter_paging_category_filter_and_score(self) -> None:
@@ -1208,27 +1214,20 @@ class TestMarketLensSuite(unittest.TestCase):
     def test_26_supplier_meets_requirements_logic(self) -> None:
         from backend.services.us_suppliers import supplier_meets_requirements
 
-        # Meets all: verified email + catalog + recent activity
+        # Only $0 monthly membership/pay-per-order eligibility is required.
         self.assertTrue(supplier_meets_requirements({
-            "primary_email": "sales@x.com",
-            "catalog_url": "https://x.com/catalog.csv",
-            "signals": {
-                "public_catalog_link_confirmed": True,
-                "recent_activity_confirmed": True,
-            },
+            "domain": "examplewholesale.com",
+            "signals": {},
         }))
-        # Missing catalog -> not meeting requirements
-        self.assertFalse(supplier_meets_requirements({
-            "primary_email": "sales@x.com",
-            "signals": {"recent_activity_confirmed": True},
+        # Missing contact/catalog/dispatch/blind-shipping signals do NOT disqualify.
+        self.assertTrue(supplier_meets_requirements({
+            "primary_email": "",
+            "catalog_url": "",
+            "signals": {"recent_activity_confirmed": False},
         }))
-        # Missing verified contact -> not meeting requirements
-        self.assertFalse(supplier_meets_requirements({
-            "catalog_url": "https://x.com/catalog.csv",
-            "signals": {"public_catalog_link_confirmed": True, "recent_activity_confirmed": True},
-        }))
-        # Empty -> false
-        self.assertFalse(supplier_meets_requirements({}))
+        # Known paid-membership domain is not eligible.
+        self.assertFalse(supplier_meets_requirements({"domain": "doba.com"}))
+        self.assertFalse(supplier_meets_requirements({"website_url": "https://www.salehoo.com"}))
 
     def test_27_supplier_no_repeat_across_discover_calls(self) -> None:
         from unittest.mock import patch
